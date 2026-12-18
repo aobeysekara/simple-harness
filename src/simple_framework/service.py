@@ -48,7 +48,7 @@ class SyncInput(Input):
     """Read one session's task changes."""
 
     session_id: str
-    cursor: str
+    cursor: str | None = None
 
 
 class OpenInput(Input):

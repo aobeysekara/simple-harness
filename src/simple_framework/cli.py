@@ -135,8 +135,10 @@ def connect(
 
 
 @app.command("sync")
-def sync(ctx: typer.Context, session: str, cursor: str) -> None:
-    """Check for new task updates and open collaborators."""
+def sync(
+    ctx: typer.Context, session: str, cursor: Annotated[str | None, typer.Argument()] = None
+) -> None:
+    """Acknowledge a processed cursor or omit it to resume from the saved checkpoint."""
     with _repository(ctx) as repository:
         _emit(Harness(repository).sync(_caller(repository), session, cursor))
 

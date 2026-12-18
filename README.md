@@ -1,6 +1,6 @@
 # SIMple Harness
 
-Shared work for people and their agents.
+Coordinate independent agent sessions on the same project.
 
 SIMple keeps findings, decisions and handovers in a durable workspace. Each contribution records who wrote it, the sources it uses and the exact revisions it depends on. Another session can pick up the work without copying a conversation.
 
@@ -8,22 +8,31 @@ Use it through Python, the command line or an optional Model Context Protocol (M
 
 ![Clients share selected work through the harness](docs/assets/harness.svg)
 
-**Experimental alpha.** APIs may change. Automated checks cover the collaboration rules; productivity gains and two-person usability are not established. A maintained Markdown file may be enough for a small team.
+**Experimental alpha.** APIs may change. Automated checks cover the collaboration rules. Live collaboration between models and productivity gains remain unverified.
 
 ## Connect two sessions
 
-After [one local setup](docs/shared-service.md#work-on-one-project), ask each agent to connect to the same workspace. For example, in Codex CLI and Claude Code respectively,
+Follow the [local setup guide](docs/shared-service.md#work-on-one-project) once. It covers the service, separate client tokens and the shared skill. Keep the service running.
+
+In Codex CLI, give the first session a task.
 
 ```text
 $simple connect adventure Help me write the quests.
+```
+
+In Claude Code, connect to the same workspace.
+
+```text
 /simple connect adventure Animate the characters.
 ```
 
-Each session shares its plan, sees open collaborators and checks for updates at checkpoints. The agent chooses what to share. The harness does not copy chats or run models.
+Each session shares its plan and sees open collaborators. The skill asks the agent to check for changes at checkpoints. SIMple does not lock project files or send background notifications.
+
+For Qwen through Ollama, use an MCP host or call the [HTTP operations](docs/shared-service.md#connect-over-http) from your agent loop. The host runs the model and chooses what to share.
 
 ## Try it
 
-Install [uv](https://docs.astral.sh/uv/) and use Python 3.12:
+To try a scripted example without configuring an agent, install [uv](https://docs.astral.sh/uv/) and use Python 3.12.
 
 ```sh
 git clone https://github.com/aobeysekara/simple-harness.git
@@ -34,7 +43,7 @@ uv run --locked python examples/reading_group.py
 
 This local example records a proposal, a separate review and a handover, then retrieves the work after reopening storage. It uses temporary synthetic data and makes no model calls.
 
-To exercise separate authenticated service clients:
+To exercise separate authenticated service clients, run the pilot.
 
 ```sh
 uv sync --locked --extra server --python 3.12
@@ -43,16 +52,16 @@ uv run --locked --extra server simple-pilot
 
 ![Output from the scripted collaboration pilot](docs/assets/pilot.png)
 
-Screenshot of locally rendered output from a real scripted run. These are protocol checks, not live agent or human acceptance results.
+The pilot uses scripted clients and a temporary local service.
 
 ## How it works
 
-1. Open an owned session with `open_session`.
-2. Retrieve permitted context using an explicit goal, known facts and a byte budget.
-3. Post selected work with source IDs and exact dependency revisions.
-4. Refresh context at checkpoints and leave a handover when finished.
+1. Call `connect` to share intent and receive open collaborators, recent task updates and a cursor. Keep the session ID outside the chat.
+2. Call `sync` at checkpoints. Pass the cursor after processing the whole page. Omit it to [recover pending events](docs/shared-service.md#recover-a-connected-session).
+3. Use `prepare_context` to check guidance against an explicit goal, known facts and a byte budget. A failed check can invalidate earlier guidance.
+4. Share selected work through `post_update` with sources and exact dependency revisions. Leave a handover with `end_session`.
 
-Opening a session does not load workspace history. When a declared dependency changes, affected guidance needs reconsideration. A new submission with an outdated reference conflicts. An identical committed retry keeps its original result, subject to current access.
+Use `open_session` if you only need a session without shared plans or history. Retry uncertain writes with identical arguments and the original request ID. If a dependency changes, refresh and reconsider the work.
 
 Corrections can become reusable guidance after trusted local checks pass and a different reviewer approves both content and scope. Missing applicability facts remain unknown. A project-specific rule does not become a default for every project.
 
@@ -65,9 +74,9 @@ Corrections can become reusable guidance after trusted local checks pass and a d
 
 ## Limits and contributing
 
-The database operator is trusted. Independent clients use separate bearer credentials through the service. Source restrictions apply to declared references; they cannot detect undisclosed sensitive paraphrases. Review records a judgement, and replay checks particular cases. Neither proves universal correctness.
+The database operator is trusted. Independent clients use separate bearer credentials through the service. Source restrictions apply to declared references. They cannot detect undisclosed sensitive paraphrases. Keep plans safe to share with the workspace.
 
-Python 3.12 on Linux is the CI target. Local replay needs Unix file locking; ordinary CLI commands do not. Windows execution is not verified. The repository does not publish a PyPI package or operate a hosted service.
+Python 3.12 on Linux is the CI target. Local validation needs Unix file locking. Windows execution is not verified. The repository does not publish a PyPI package or operate a hosted service.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and pull requests, [SECURITY.md](SECURITY.md) for reporting, and the [build guide](docs/alpha-release.md) for local distributions.
 

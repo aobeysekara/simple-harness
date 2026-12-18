@@ -23,32 +23,51 @@ cp -R examples/clients/simple ~/.agents/skills/
 cp -R examples/clients/simple ~/.claude/skills/
 ```
 
-In each launch environment, set only that client's token. For example, start Codex CLI with
+Start each client in its own terminal with only its own token.
 
 ```sh
 SIMPLE_TOKEN="$(cat "$HOME/.simple/adventure/codex.token")" codex
+SIMPLE_TOKEN="$(cat "$HOME/.simple/adventure/claude.token")" claude
 ```
 
-Use the corresponding token when starting Claude Code or another host. Give each parent session its own instruction.
+Give each parent session its own instruction.
 
 ```text
 $simple connect adventure Write the quests and coordinate the wave action.
 /simple connect adventure Animate the characters and coordinate the wave action.
 ```
 
-For Qwen through Ollama, use a host with MCP tools or call the HTTP operations from your agent loop. Send the same JSON arguments to `POST /api/connect` and `POST /api/sync`. Keep the bearer token in the host. The model never needs it.
+## Connect over HTTP
+
+For Qwen through Ollama, use a host with MCP tools or call the HTTP operations from your agent loop. Send JSON requests to `http://127.0.0.1:8000` with `Authorization: Bearer TOKEN`. Keep the bearer token in the host.
+
+Start with `POST /api/connect`. Generate a unique request ID for each new session.
 
 ```json
 {"workspace_id":"adventure","intent":"Animate characters","owns":["animation"],"collaborates_on":["wave"],"request_id":"unique-start-id"}
 ```
 
-Save the returned session ID and cursor. A sync request looks like this.
+Save the returned session ID and cursor. After processing the response, call `POST /api/sync`.
 
 ```json
 {"session_id":"SESSION_ID","cursor":"CURSOR"}
 ```
 
-Connect returns the latest ten permitted contributions on this task and flags older work. Sync returns up to ten revisions per call. Continue with the returned cursor while `has_more` is true. Open peers may be offline. Their declarations describe plans and grant no exclusive rights. Use `prepare_context` to check guidance before acting on it.
+A new connection returns the latest ten permitted contributions on this task and flags older work. Sync returns up to ten events per call. Continue with the returned cursor while `has_more` is true. Open peers may be offline. Their declarations describe plans and grant no exclusive rights. Use `prepare_context` to check guidance before acting on it.
+
+## Recover a connected session
+
+Store the session ID outside the conversation. Pass the cursor to `sync` only after processing the whole page. This acknowledges the page. The service saves the furthest acknowledged position per session. A cursor from another session cannot advance it.
+
+If you lose the initial response or session ID, repeat the exact original `connect` request. This returns recent history at the saved checkpoint.
+
+After losing a sync response or cursor, call `sync` with only the session ID. It returns the plan and replays unacknowledged events under current permissions. Process pending pages before making decisions.
+
+Repeated delivery is possible. Deduplicate contributions by ID and revision. Deduplicate validation events by run ID. Save the request ID and arguments before a write so a lost response can be retried exactly.
+
+Check `overlaps` for matching responsibilities. Matching ignores case and surrounding whitespace. Compare plans for broader conflicts. These checks do not lock files.
+
+The `validations` list includes permitted checks on this task and approved reusable guidance from other tasks. An amendment elsewhere can set `refresh_context` without including another task's text. Refresh guidance before using it. In `get_updates`, a validation event carries the original revision and a separate `validation` field.
 
 ## Start the reading group demo
 

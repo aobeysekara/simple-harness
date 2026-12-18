@@ -40,7 +40,7 @@ class ReusePolicy:
             selected.append(run)
         return selected
 
-    def stale(self, update: Update, history: dict[tuple[str, int], Update]) -> bool:
+    def stale(self, update: Update, history: dict[tuple[str, int], Update] | None = None) -> bool:
         """Detect changed or unavailable dependencies through exact historical references."""
         pending = list(update.derived_from.items())
         visited: set[tuple[str, int]] = set()
@@ -51,11 +51,20 @@ class ReusePolicy:
             visited.add(reference)
             if len(visited) > 256:
                 return True
-            original = history.get(reference)
             current = self.repository.get(Update, reference[0], update.workspace_id)
+            if current is None:
+                return True
+            if current.revision == reference[1]:
+                pending.extend(current.derived_from.items())
+                continue
+            if history is None:
+                history = {
+                    (c.update.id, c.update.revision): c.update
+                    for c in self.repository.changes(update.workspace_id)
+                }
+            original = history.get(reference)
             if (
                 original is None
-                or current is None
                 or semantic_digest(original) != semantic_digest(current)
                 or (current.status == "rejected" and original.status != "rejected")
             ):

@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from typing import Protocol
 
-from simple_framework.domain import Change, Record, Update
+from simple_framework.domain import Change, Record, Update, ValidationNotice
 
 
 class Repository(Protocol):
@@ -29,14 +29,18 @@ class Repository(Protocol):
         """Copy the record into the active transaction; reject writes outside a transaction."""
         ...
 
-    def append_change(self, update: Update, actor: str, client: str) -> None:
-        """Append an immutable revision to the workspace change history."""
+    def append_change(
+        self, update: Update, actor: str, client: str, validation: ValidationNotice | None = None
+    ) -> None:
+        """Append a revision or validation event within an active transaction."""
         ...
 
     def changes(self, workspace_id: str, after: int = 0) -> list[Change]:
         """Return detached changes after the exclusive position, in sequence order."""
         ...
 
-    def recent_changes(self, workspace_id: str) -> Iterator[Change]:
-        """Yield workspace changes from newest to oldest."""
+    def iter_changes(
+        self, workspace_id: str, after: int = 0, *, newest_first: bool = False
+    ) -> Iterator[Change]:
+        """Yield workspace changes after the exclusive position in the requested order."""
         ...

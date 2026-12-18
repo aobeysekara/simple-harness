@@ -8,7 +8,14 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from simple_framework.domain import Change, InvalidRequest, Record, Update
+from simple_framework.domain import Change, InvalidRequest, Record, Update, ValidationNotice
+
+
+def _change(sequence: int, payload: str, actor: str, client: str) -> Change:
+    data = json.loads(payload)
+    validation = data.pop("validation", None)
+    notice = ValidationNotice(**validation) if validation else None
+    return Change(sequence, Update(**data), actor, client, notice)
 
 
 class SQLiteRepository:
@@ -110,30 +117,33 @@ class SQLiteRepository:
             (type(record).__name__, record.id, record.workspace_id, json.dumps(asdict(record))),
         )
 
-    def append_change(self, update: Update, actor: str, client: str) -> None:
-        """Append an immutable update revision within an explicit transaction."""
+    def append_change(
+        self, update: Update, actor: str, client: str, validation: ValidationNotice | None = None
+    ) -> None:
+        """Append a revision or validation event within an explicit transaction."""
         if not self.connection.in_transaction:
             raise RuntimeError("Writes require an active transaction")
+        payload = asdict(update)
+        if validation:
+            payload["validation"] = asdict(validation)
         self.connection.execute(
             "INSERT INTO changes (workspace_id, payload, actor, client) VALUES (?, ?, ?, ?)",
-            (update.workspace_id, json.dumps(asdict(update)), actor, client),
+            (update.workspace_id, json.dumps(payload), actor, client),
         )
 
     def changes(self, workspace_id: str, after: int = 0) -> list[Change]:
         """Read workspace changes after the exclusive sequence position."""
-        rows = self.connection.execute(
-            "SELECT sequence, payload, actor, client FROM changes "
-            "WHERE workspace_id = ? AND sequence > ? ORDER BY sequence",
-            (workspace_id, after),
-        ).fetchall()
-        return [Change(row[0], Update(**json.loads(row[1])), row[2], row[3]) for row in rows]
+        return list(self.iter_changes(workspace_id, after))
 
-    def recent_changes(self, workspace_id: str) -> Iterator[Change]:
-        """Yield workspace changes from newest to oldest."""
+    def iter_changes(
+        self, workspace_id: str, after: int = 0, *, newest_first: bool = False
+    ) -> Iterator[Change]:
+        """Yield workspace changes after the exclusive position in the requested order."""
+        order = "DESC" if newest_first else "ASC"
         rows = self.connection.execute(
             "SELECT sequence, payload, actor, client FROM changes "
-            "WHERE workspace_id = ? ORDER BY sequence DESC",
-            (workspace_id,),
+            f"WHERE workspace_id = ? AND sequence > ? ORDER BY sequence {order}",
+            (workspace_id, after),
         )
-        for sequence, payload, actor, client in rows:
-            yield Change(sequence, Update(**json.loads(payload)), actor, client)
+        for row in rows:
+            yield _change(*row)

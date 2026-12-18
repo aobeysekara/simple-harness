@@ -145,6 +145,57 @@ def test_connect_limits_history_and_keeps_the_latest_revision(
     assert [u.text for u in reader.updates] == [str(i) for i in range(2, 12)]
 
 
+def test_sync_recovers_unacknowledged_pages_and_rejects_other_sessions(
+    repository: SQLiteRepository, pilot: Pilot, mocker: MockerFixture
+) -> None:
+    _, harness, alice, bob, _ = pilot
+    writer = authenticate(repository, alice)
+    reader = authenticate(repository, bob)
+    owner = harness.connect(writer, "team", "Write", "own", "plan", ["Chapters"])
+    start = harness.connect(reader, "team", "Review", "read", "plan", ["chapters"])
+    assert start.overlaps == ["chapters"]
+    other = harness.connect(reader, "team", "Edit", "edit", "plan")
+    with pytest.raises(Conflict):
+        harness.sync(reader, start.session_id, other.cursor)
+    for i in range(11):
+        harness.post_update(writer, owner.session_id, "progress", str(i), str(i), [])
+    mocker.patch.object(repository, "changes", side_effect=AssertionError("Full backlog"))
+    lost = harness.sync(reader, start.session_id, start.cursor)
+    assert lost.has_more
+    with SQLiteRepository(repository.path) as reopened:
+        fresh = Harness(reopened)
+        retry = fresh.connect(reader, "team", "Review", "read", "plan", ["chapters"])
+        assert retry.session_id == start.session_id
+        assert fresh.sync(reader, retry.session_id, retry.cursor).updates == lost.updates
+        replay = fresh.sync(reader, start.session_id)
+        assert replay.plan.intent == "Review" and replay.updates == lost.updates
+        last = fresh.sync(reader, start.session_id, replay.cursor)
+        assert [u.text for u in last.updates] == ["10"] and not last.has_more
+        assert fresh.sync(reader, start.session_id, start.cursor).updates == last.updates
+        assert fresh.sync(reader, start.session_id).updates == last.updates
+        assert not fresh.sync(reader, start.session_id, last.cursor).updates
+        assert not fresh.sync(reader, start.session_id).updates
+
+
+def test_sync_rechecks_access_after_a_policy_change(
+    repository: SQLiteRepository, pilot: Pilot
+) -> None:
+    admin, harness, alice, bob, _ = pilot
+    admin.register_source("team", "draft", "Draft", ["alice", "bob"], ["alice-agent", "bob-agent"])
+    author = authenticate(repository, alice)
+    reader = authenticate(repository, bob)
+    first = harness.connect(author, "team", "Write", "start", "plan")
+    second = harness.connect(reader, "team", "Read", "start", "plan")
+    harness.post_update(author, first.session_id, "progress", "Draft", "draft", ["draft"])
+    public = harness.post_update(author, first.session_id, "progress", "Public", "public", [])
+    admin.set_source_access("team", "draft", ["alice"], ["alice-agent"])
+    with pytest.raises(Conflict):
+        harness.sync(reader, second.session_id, second.cursor)
+    restored = harness.sync(reader, second.session_id)
+    assert restored.updates == [public]
+    assert restored.refresh_context
+
+
 def test_open_session_skips_history_and_keeps_ownership_retries_and_access(
     repository: SQLiteRepository, pilot: Pilot, mocker: MockerFixture
 ) -> None:
