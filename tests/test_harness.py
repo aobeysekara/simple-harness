@@ -113,6 +113,38 @@ def test_connect_shares_only_open_peers_and_visible_task_updates(
     assert [u.text for u in refreshed.updates] == ["Check the figures"]
 
 
+@pytest.mark.parametrize("revoked", ["membership", "user", "client", "credential"])
+def test_revoked_participants_stop_appearing_as_owners(
+    repository: SQLiteRepository, pilot: Pilot, revoked: str
+) -> None:
+    admin, harness, alice, bob, _ = pilot
+    harness.connect(authenticate(repository, alice), "team", "Write", "start", "plan")
+    if revoked == "membership":
+        admin.set_membership("team", "alice", False)
+    elif revoked == "user":
+        admin.set_user_active("alice", False)
+    elif revoked == "client":
+        admin.set_client_active("alice-agent", False)
+    else:
+        admin.revoke_credential(alice)
+    reader = harness.connect(authenticate(repository, bob), "team", "Read", "start", "plan")
+    assert not reader.peers
+
+
+def test_connect_limits_history_and_keeps_the_latest_revision(
+    repository: SQLiteRepository, pilot: Pilot, mocker: MockerFixture
+) -> None:
+    _, harness, alice, bob, _ = pilot
+    author = authenticate(repository, alice)
+    session = harness.open_session(author, "team", "plan", "start")
+    for i in range(12):
+        harness.post_update(author, session.id, "progress", str(i), str(i), [])
+    mocker.patch.object(repository, "changes", side_effect=AssertionError("Full history"))
+    reader = harness.connect(authenticate(repository, bob), "team", "Read", "start", "plan")
+    assert reader.older_updates
+    assert [u.text for u in reader.updates] == [str(i) for i in range(2, 12)]
+
+
 def test_open_session_skips_history_and_keeps_ownership_retries_and_access(
     repository: SQLiteRepository, pilot: Pilot, mocker: MockerFixture
 ) -> None:

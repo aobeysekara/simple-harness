@@ -23,6 +23,15 @@ def invoke(
     return cast(dict[str, Any], json.loads(result.stdout))
 
 
+def test_setup_rejects_an_invalid_workspace_before_creating_files(tmp_path: Path) -> None:
+    directory = tmp_path / "project"
+    result = CliRunner().invoke(
+        app, ["setup", " ", "--directory", str(directory), "--client", "one"]
+    )
+    assert result.exit_code != 0
+    assert not directory.exists()
+
+
 def test_cli_reading_group_workflow(tmp_path: Path, mocker: MockerFixture) -> None:
     mocker.patch(
         "simple_framework.runtime.token_urlsafe",

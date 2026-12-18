@@ -13,10 +13,12 @@ from simple_framework.domain import (
     Audit,
     Caller,
     ChangePage,
+    Client,
     Conflict,
     Connection,
     ContextPacket,
     Correction,
+    Credential,
     Cursor,
     Dependency,
     InvalidRequest,
@@ -32,6 +34,7 @@ from simple_framework.domain import (
     SourceReference,
     Task,
     Update,
+    User,
     ValidationRun,
     Workspace,
     WorkspaceView,
@@ -167,12 +170,18 @@ class Harness:
         return session
 
     def _peers(self, session: Session) -> list[Participant]:
+        active = {c.client for c in self.repository.records(Credential) if c.active}
         peers = []
         for peer in self.repository.records(Participant, session.workspace_id):
             if peer.id == session.id or peer.task_id != session.task_id:
                 continue
             other = self.repository.get(Session, peer.id, session.workspace_id)
-            if other and other.ended_at is None:
+            if not other or other.ended_at or peer.client not in active:
+                continue
+            user = self.repository.get(User, peer.user)
+            client = self.repository.get(Client, peer.client)
+            member = self.repository.get(Membership, peer.user, session.workspace_id)
+            if user and user.active and client and client.active and member and member.active:
                 peers.append(peer)
         return peers
 
@@ -209,9 +218,10 @@ class Harness:
             if previous and previous != participant:
                 raise Conflict("Request ID was already used with different intent")
             self.repository.save(participant)
-            history = self.repository.changes(workspace_id)
             recent: dict[str, Update] = {}
-            for change in reversed(history):
+            position = 0
+            for change in self.repository.recent_changes(workspace_id):
+                position = position or change.sequence
                 update = change.update
                 if (
                     update.task_id == task_id
@@ -221,7 +231,6 @@ class Harness:
                     recent[update.id] = update
                     if len(recent) > DEFAULT_PAGE_SIZE:
                         break
-            position = history[-1].sequence if history else 0
             cursor = self._cursor(caller, workspace_id, task_id, "changes", position)
             return Connection(
                 session.id,

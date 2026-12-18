@@ -24,6 +24,7 @@ from simple_framework.harness import Harness
 from simple_framework.local_validation import run_case
 from simple_framework.reuse import packet_json
 from simple_framework.sqlite import SQLiteRepository
+from simple_framework.validation import require_text
 
 app = typer.Typer(help="Share selected work between local pilot sessions.", no_args_is_help=True)
 admin_app = typer.Typer(help="Provision the pilot as the trusted database operator.")
@@ -93,6 +94,8 @@ def setup(
     directory = directory.resolve()
     database = directory / "workspace.sqlite3"
     try:
+        require_text(workspace, "Workspace ID")
+        require_text(user, "User")
         directory.mkdir(parents=True, mode=0o700)
         with SQLiteRepository(database) as repository:
             admin = Administration(repository)

@@ -127,3 +127,13 @@ class SQLiteRepository:
             (workspace_id, after),
         ).fetchall()
         return [Change(row[0], Update(**json.loads(row[1])), row[2], row[3]) for row in rows]
+
+    def recent_changes(self, workspace_id: str) -> Iterator[Change]:
+        """Yield workspace changes from newest to oldest."""
+        rows = self.connection.execute(
+            "SELECT sequence, payload, actor, client FROM changes "
+            "WHERE workspace_id = ? ORDER BY sequence DESC",
+            (workspace_id,),
+        )
+        for sequence, payload, actor, client in rows:
+            yield Change(sequence, Update(**json.loads(payload)), actor, client)

@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from typing import Protocol
 
@@ -34,4 +35,8 @@ class Repository(Protocol):
 
     def changes(self, workspace_id: str, after: int = 0) -> list[Change]:
         """Return detached changes after the exclusive position, in sequence order."""
+        ...
+
+    def recent_changes(self, workspace_id: str) -> Iterator[Change]:
+        """Yield workspace changes from newest to oldest."""
         ...
