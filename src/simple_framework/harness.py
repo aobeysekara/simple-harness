@@ -12,7 +12,9 @@ from simple_framework.domain import (
     Artifact,
     Audit,
     Caller,
+    Change,
     ChangePage,
+    Checkpoint,
     Client,
     Conflict,
     Connection,
@@ -35,6 +37,7 @@ from simple_framework.domain import (
     Task,
     Update,
     User,
+    ValidationNotice,
     ValidationRun,
     Workspace,
     WorkspaceView,
@@ -185,6 +188,31 @@ class Harness:
                 peers.append(peer)
         return peers
 
+    def _connection(
+        self,
+        session: Session,
+        plan: Participant,
+        page: ChangePage,
+        older_updates: bool = False,
+        refresh_context: bool = False,
+    ) -> Connection:
+        peers = self._peers(session)
+        taken = {area.strip().casefold() for peer in peers for area in peer.owns}
+        overlaps = [area for area in plan.owns if area.strip().casefold() in taken]
+        validations = [r.validation for r in page.changes if r.validation]
+        return Connection(
+            session_id=session.id,
+            plan=plan,
+            peers=peers,
+            overlaps=overlaps,
+            updates=[r.update for r in page.changes if not r.validation],
+            cursor=page.cursor,
+            has_more=page.has_more,
+            older_updates=older_updates,
+            validations=validations,
+            refresh_context=refresh_context or page.refresh_context,
+        )
+
     def connect(
         self,
         caller: Caller,
@@ -218,42 +246,68 @@ class Harness:
             if previous and previous != participant:
                 raise Conflict("Request ID was already used with different intent")
             self.repository.save(participant)
-            recent: dict[str, Update] = {}
-            position = 0
+            saved = self.repository.get(Checkpoint, session.id, workspace_id)
+            recent: dict[str, Revision] = {}
+            position = saved.position if saved else 0
+            pending = False
             for change in self.repository.recent_changes(workspace_id):
+                if saved and change.sequence > saved.position:
+                    if self._in_feed(caller, change, task_id, True):
+                        pending = True
+                    continue
                 position = position or change.sequence
                 update = change.update
                 if (
-                    update.task_id == task_id
+                    not change.validation
+                    and update.task_id == task_id
                     and update.id not in recent
                     and self._visible(caller, update)
                 ):
-                    recent[update.id] = update
+                    recent[update.id] = Revision(update, change.actor, change.client)
                     if len(recent) > DEFAULT_PAGE_SIZE:
                         break
-            cursor = self._cursor(caller, workspace_id, task_id, "changes", position)
-            return Connection(
-                session.id,
-                self._peers(session),
-                list(reversed(list(recent.values())[:DEFAULT_PAGE_SIZE])),
-                cursor,
+            if not saved:
+                self.repository.save(
+                    Checkpoint(
+                        id=session.id,
+                        workspace_id=workspace_id,
+                        position=position,
+                        policy_revision=self._policy(),
+                    )
+                )
+            cursor = self._cursor(caller, workspace_id, task_id, f"sync:{session.id}", position)
+            updates = list(recent.values())[:DEFAULT_PAGE_SIZE]
+            return self._connection(
+                session,
+                participant,
+                ChangePage(cursor, updates[::-1], task_id, pending),
                 older_updates=len(recent) > DEFAULT_PAGE_SIZE,
+                refresh_context=True,
             )
 
-    def sync(self, caller: Caller, session_id: str, cursor: str) -> Connection:
-        """Return open collaborators and changes after a task checkpoint."""
+    def sync(self, caller: Caller, session_id: str, cursor: str | None = None) -> Connection:
+        """Acknowledge a processed page or resume from the last saved checkpoint."""
         with self.repository.transaction():
             session = self._session(caller, session_id)
+            workspace = session.workspace_id
+            saved = self.repository.get(Checkpoint, session_id, workspace)
+            plan = self.repository.get(Participant, session_id, workspace)
+            if not saved or not plan:
+                raise Conflict("Use connect before syncing a session")
+            mode = f"sync:{session_id}"
+            refresh = saved.policy_revision != self._policy()
+            if cursor is not None:
+                ack = self._read_cursor(caller, workspace, cursor, session.task_id, mode)
+                saved = replace(
+                    saved,
+                    position=max(saved.position, ack.position),
+                    policy_revision=ack.policy_revision,
+                )
+                self.repository.save(saved)
             page = self._changes(
-                caller, session.workspace_id, cursor, session.task_id, DEFAULT_PAGE_SIZE
+                caller, workspace, saved.position, session.task_id, DEFAULT_PAGE_SIZE, mode
             )
-            return Connection(
-                session.id,
-                self._peers(session),
-                [r.update for r in page.changes],
-                page.cursor,
-                page.has_more,
-            )
+            return self._connection(session, plan, page, refresh_context=refresh)
 
     def open_session(
         self,
@@ -451,41 +505,54 @@ class Harness:
         with self.repository.transaction():
             self._access(caller, workspace_id)
             require_limit(limit)
-            return self._changes(caller, workspace_id, cursor, task_id, limit)
+            start = self._read_cursor(caller, workspace_id, cursor, task_id, "changes")
+            return self._changes(
+                caller,
+                workspace_id,
+                start.position,
+                start.task_id if task_id is None else task_id,
+                limit,
+                "changes",
+            )
+
+    def _in_feed(
+        self, caller: Caller, change: Change, task_id: str | None, connected: bool
+    ) -> bool:
+        update = change.update
+        shared_check = connected and change.validation and update.reuse_approval
+        if task_id is not None and update.task_id != task_id and not shared_check:
+            return False
+        return self._visible(caller, update)
 
     def _changes(
         self,
         caller: Caller,
         workspace_id: str,
-        cursor: str,
+        after: int,
         task_id: str | None,
         limit: int,
+        mode: str,
     ) -> ChangePage:
-        start = self._read_cursor(caller, workspace_id, cursor, task_id, "changes")
-        if task_id is None:
-            task_id = start.task_id
-        history = self.repository.changes(workspace_id, after=start.position)
-        changes = [
-            c
-            for c in history
-            if (task_id is None or c.update.task_id == task_id) and self._visible(caller, c.update)
-        ]
-        page = changes[:limit]
-        position = (
-            page[-1].sequence
-            if len(changes) > limit
-            else history[-1].sequence
-            if history
-            else start.position
-        )
-        next_cursor = self._cursor(caller, workspace_id, task_id, "changes", position)
+        page: list[Revision] = []
+        position = after
+        more = False
+        refresh = False
+        connected = mode != "changes"
+        for change in self.repository.changes(workspace_id, after=after):
+            update = change.update
+            if self._in_feed(caller, change, task_id, connected):
+                if len(page) == limit:
+                    more = True
+                    break
+                page.append(Revision(update, change.actor, change.client, change.validation))
+                if change.validation or update.revision > 1:
+                    refresh = True
+            elif connected and update.revision > 1 and self._visible(caller, update):
+                refresh = True
+            position = change.sequence
+        next_cursor = self._cursor(caller, workspace_id, task_id, mode, position)
         self._audit(caller, workspace_id, "changes")
-        return ChangePage(
-            next_cursor,
-            [Revision(c.update, c.actor, c.client) for c in page],
-            task_id,
-            has_more=len(changes) > limit,
-        )
+        return ChangePage(next_cursor, page, task_id, has_more=more, refresh_context=refresh)
 
     def _sources(
         self,
@@ -571,6 +638,15 @@ class Harness:
         )
         self._audit(caller, update.workspace_id, "update")
         return update
+
+    def _require_current(self, update: Update) -> None:
+        if not update.derived_from:
+            return
+        policy = ReusePolicy(self.repository)
+        if any(r.correction and not policy.eligible(r) for r in policy.requirements(update)):
+            raise Conflict("Referenced correction needs revalidation and scope review")
+        if policy.stale(update):
+            raise Conflict("Dependencies changed; refresh, revalidate and review")
 
     def post_update(
         self,
@@ -662,6 +738,8 @@ class Harness:
                 correction=metadata,
                 goals=list(goal_tags),
             )
+            if kind in {"decision", "handover"} or (not previous and kind != "question"):
+                self._require_current(update)
             self.repository.save(replace(session, last_seen_at=now))
             return self._save_update(caller, update, key, digest)
 
@@ -701,6 +779,8 @@ class Harness:
             if update.kind not in {"proposal", "decision", "finding"}:
                 raise InvalidRequest("Only proposals, decisions and findings can be reviewed")
             approval: ReuseApproval | None = None
+            if status == "accepted":
+                self._require_current(update)
             if approve_reuse:
                 if (
                     status != "accepted"
@@ -710,18 +790,7 @@ class Harness:
                     raise InvalidRequest(
                         "Reuse requires an explicit correction proposal and scope approval"
                     )
-                history = {
-                    (c.update.id, c.update.revision): c.update
-                    for c in self.repository.changes(workspace_id)
-                }
-                policy = ReusePolicy(self.repository)
-                if policy.stale(update, history):
-                    raise Conflict("Dependencies changed; refresh, revalidate and review")
-                if any(
-                    r.correction and not policy.eligible(r) for r in policy.requirements(update)
-                ):
-                    raise Conflict("Referenced correction needs revalidation and scope review")
-                runs = policy.passing_runs(update)
+                runs = ReusePolicy(self.repository).passing_runs(update)
                 if not runs:
                     raise Conflict("Passing trusted validation is required for this content")
                 approval = {
@@ -806,6 +875,8 @@ class Harness:
                 number=len(self.repository.records(ValidationRun, workspace_id)) + 1,
             )
             self.repository.save(result)
+            notice = ValidationNotice(result.id, update.id, update.revision, case_id, outcome)
+            self.repository.append_change(update, caller.user, caller.client, notice)
             self.repository.save(
                 Receipt(id=key, workspace_id=workspace_id, fingerprint=digest, result_id=result.id)
             )
@@ -894,6 +965,7 @@ class Harness:
                     created_at=now,
                     changed_at=now,
                 )
+                self._require_current(update)
                 self.repository.save(update)
                 self.repository.append_change(update, caller.user, caller.client)
             ended = replace(session, ended_at=now, last_seen_at=now)

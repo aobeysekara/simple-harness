@@ -255,6 +255,14 @@ class Cursor(Record):
 
 
 @dataclass(frozen=True, kw_only=True)
+class Checkpoint(Record):
+    """Track the last position acknowledged by one connected session."""
+
+    position: int
+    policy_revision: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class Receipt(Record):
     """Preserve a write result for an exact request retry."""
 
@@ -285,6 +293,17 @@ class Caller:
 
 
 @dataclass(frozen=True)
+class ValidationNotice:
+    """Identify a completed check without exposing local evidence paths."""
+
+    run_id: str
+    update_id: str
+    revision: int
+    case_id: str
+    outcome: str
+
+
+@dataclass(frozen=True)
 class Change:
     """Preserve the update revision released by a change event."""
 
@@ -292,6 +311,7 @@ class Change:
     update: Update
     actor: str
     client: str
+    validation: ValidationNotice | None = None
 
 
 @dataclass(frozen=True)
@@ -301,6 +321,7 @@ class Revision:
     update: Update
     actor: str
     client: str
+    validation: ValidationNotice | None = None
 
 
 @dataclass(frozen=True)
@@ -329,11 +350,15 @@ class Connection:
     """Return open collaborators and permitted work for one task."""
 
     session_id: str
+    plan: Participant
     peers: list[Participant]
+    overlaps: list[str]
     updates: list[Update]
     cursor: str
     has_more: bool = False
     older_updates: bool = False
+    validations: list[ValidationNotice] = field(default_factory=list)
+    refresh_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -352,3 +377,4 @@ class ChangePage:
     changes: list[Revision] = field(default_factory=list)
     task_id: str | None = None
     has_more: bool = False
+    refresh_context: bool = False

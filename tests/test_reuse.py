@@ -13,6 +13,7 @@ from simple_framework.domain import (
     Caller,
     Conflict,
     Correction,
+    Dependency,
     InvalidRequest,
     Session,
     Update,
@@ -305,6 +306,7 @@ def test_upstream_change_marks_consumers_stale_until_replay_and_review(loop: Loo
         [{"update_id": accepted.id, "revision": accepted.revision}],
         goals=["workload"],
     )
+    connected = loop.harness.connect(loop.consumer, "team", "Check workload", "check", "fresh")
     revised = loop.harness.post_update(
         loop.author,
         loop.session.id,
@@ -315,6 +317,8 @@ def test_upstream_change_marks_consumers_stale_until_replay_and_review(loop: Loo
         update_id=loop.contract.id,
         expected_revision=loop.contract.revision,
     )
+    sync = loop.harness.sync(loop.consumer, connected.session_id, connected.cursor)
+    assert sync.refresh_context and not sync.updates
     packet = loop.harness.prepare_context(loop.consumer, "team", "fresh", "workload", facts())
     assert not packet.items
     assert {i.update_id for i in packet.issues} == {accepted.id, downstream.id, revised.id} - {
@@ -471,6 +475,44 @@ def test_procedure_requires_explicit_fact_references(loop: Loop) -> None:
     metadata["facts"] = []
     with pytest.raises(InvalidRequest, match="facts"):
         propose(loop, metadata)
+
+
+def test_failed_replay_reaches_connected_consumers_and_blocks_stale_decisions(loop: Loop) -> None:
+    change = propose(loop)
+    record(loop, change)
+    accepted = approve(loop, change)
+    harness = loop.harness
+    reader = harness.connect(loop.consumer, "team", "Apply guidance", "start", "fresh")
+    reference: list[Dependency] = [{"update_id": accepted.id, "revision": accepted.revision}]
+    decision = harness.post_update(
+        loop.consumer, reader.session_id, "decision", "Use guidance", "first", [], reference
+    )
+    cursor = harness.read_workspace(loop.consumer, "team").cursor
+    failed = record(loop, accepted, "failed", "rerun")
+    assert record(loop, accepted, "failed", "rerun") == failed
+    page = harness.get_updates(loop.consumer, "team", cursor)
+    assert len(page.changes) == 1
+    notice = page.changes[0].validation
+    assert notice and notice.outcome == "failed" and notice.update_id == accepted.id
+    synced = harness.sync(loop.consumer, reader.session_id, reader.cursor)
+    assert synced.updates == [decision] and synced.validations == [notice]
+    assert synced.refresh_context
+    assert harness.sync(loop.consumer, reader.session_id).validations == [notice]
+    assert harness.sync(loop.consumer, reader.session_id, synced.cursor).validations == []
+    with pytest.raises(Conflict, match="revalidation"):
+        harness.post_update(
+            loop.consumer, reader.session_id, "decision", "Still valid", "second", [], reference
+        )
+    with pytest.raises(Conflict, match="revalidation"):
+        harness.review_update(loop.reviewer, "team", decision.id, 1, "accepted", "accept")
+    with pytest.raises(Conflict, match="revalidation"):
+        harness.end_session(loop.consumer, reader.session_id, "end", "Use guidance", [], reference)
+    assert (
+        harness.post_update(
+            loop.consumer, reader.session_id, "decision", "Use guidance", "first", [], reference
+        )
+        == decision
+    )
 
 
 def test_later_failed_replay_withdraws_guidance_without_erasing_approval(loop: Loop) -> None:

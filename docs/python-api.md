@@ -45,8 +45,12 @@ Retry an uncertain write with identical arguments and its original request ID. F
 
 The package includes `py.typed` for downstream type checking. Modules beginning with `_` are private implementation details. The public API remains experimental.
 
-The CLI exposes the same application operations:
+For active collaboration, call `harness.connect` with a workspace, intent and unique request ID. The default task is `shared`. Use `harness.sync` with the session ID and the cursor of the last page you processed. See the [service guide](shared-service.md) for recovery and remote clients.
 
-![Available CLI commands](assets/cli.png)
+List the installed commands and their options from the checkout.
 
-Screenshot of locally rendered `simple --help` output. See the [service guide](shared-service.md) for remote clients.
+```sh
+uv run --locked simple --help
+uv run --locked simple connect --help
+uv run --locked simple sync --help
+```
