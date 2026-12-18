@@ -13,14 +13,18 @@ from simple_framework.domain import (
     Audit,
     Caller,
     ChangePage,
+    Client,
     Conflict,
+    Connection,
     ContextPacket,
     Correction,
+    Credential,
     Cursor,
     Dependency,
     InvalidRequest,
     Joined,
     Membership,
+    Participant,
     Policy,
     Receipt,
     ReuseApproval,
@@ -30,6 +34,7 @@ from simple_framework.domain import (
     SourceReference,
     Task,
     Update,
+    User,
     ValidationRun,
     Workspace,
     WorkspaceView,
@@ -133,11 +138,12 @@ class Harness:
         task_id: str,
         request_id: str,
         session_id: str | None,
+        operation: str = "join",
     ) -> Session:
         self._access(caller, workspace_id, "contributor")
         self._task(workspace_id, task_id)
         key, digest, receipt = self._receipt(
-            caller, workspace_id, "join", workspace_id, request_id, [task_id, session_id]
+            caller, workspace_id, operation, workspace_id, request_id, [task_id, session_id]
         )
         existing_id = receipt.result_id if receipt else session_id
         if existing_id is not None:
@@ -160,8 +166,94 @@ class Harness:
         self.repository.save(
             Receipt(id=key, workspace_id=workspace_id, fingerprint=digest, result_id=session.id)
         )
-        self._audit(caller, workspace_id, "join")
+        self._audit(caller, workspace_id, operation)
         return session
+
+    def _peers(self, session: Session) -> list[Participant]:
+        active = {c.client for c in self.repository.records(Credential) if c.active}
+        peers = []
+        for peer in self.repository.records(Participant, session.workspace_id):
+            if peer.id == session.id or peer.task_id != session.task_id:
+                continue
+            other = self.repository.get(Session, peer.id, session.workspace_id)
+            if not other or other.ended_at or peer.client not in active:
+                continue
+            user = self.repository.get(User, peer.user)
+            client = self.repository.get(Client, peer.client)
+            member = self.repository.get(Membership, peer.user, session.workspace_id)
+            if user and user.active and client and client.active and member and member.active:
+                peers.append(peer)
+        return peers
+
+    def connect(
+        self,
+        caller: Caller,
+        workspace_id: str,
+        intent: str,
+        request_id: str,
+        task_id: str = "shared",
+        owns: list[str] | None = None,
+        collaborates_on: list[str] | None = None,
+    ) -> Connection:
+        """Declare original work and return the latest task updates with a matching cursor."""
+        require_text(intent, "Intent", 500)
+        owned = [] if owns is None else owns
+        shared = [] if collaborates_on is None else collaborates_on
+        validate_goals(owned)
+        validate_goals(shared)
+        with self.repository.transaction():
+            session = self._open_session(caller, workspace_id, task_id, request_id, None, "connect")
+            self._sources(caller, workspace_id, [], [], None, " ".join([intent, *owned, *shared]))
+            participant = Participant(
+                id=session.id,
+                workspace_id=workspace_id,
+                task_id=task_id,
+                user=caller.user,
+                client=caller.client,
+                intent=intent,
+                owns=owned,
+                collaborates_on=shared,
+            )
+            previous = self.repository.get(Participant, session.id, workspace_id)
+            if previous and previous != participant:
+                raise Conflict("Request ID was already used with different intent")
+            self.repository.save(participant)
+            recent: dict[str, Update] = {}
+            position = 0
+            for change in self.repository.recent_changes(workspace_id):
+                position = position or change.sequence
+                update = change.update
+                if (
+                    update.task_id == task_id
+                    and update.id not in recent
+                    and self._visible(caller, update)
+                ):
+                    recent[update.id] = update
+                    if len(recent) > DEFAULT_PAGE_SIZE:
+                        break
+            cursor = self._cursor(caller, workspace_id, task_id, "changes", position)
+            return Connection(
+                session.id,
+                self._peers(session),
+                list(reversed(list(recent.values())[:DEFAULT_PAGE_SIZE])),
+                cursor,
+                older_updates=len(recent) > DEFAULT_PAGE_SIZE,
+            )
+
+    def sync(self, caller: Caller, session_id: str, cursor: str) -> Connection:
+        """Return open collaborators and changes after a task checkpoint."""
+        with self.repository.transaction():
+            session = self._session(caller, session_id)
+            page = self._changes(
+                caller, session.workspace_id, cursor, session.task_id, DEFAULT_PAGE_SIZE
+            )
+            return Connection(
+                session.id,
+                self._peers(session),
+                [r.update for r in page.changes],
+                page.cursor,
+                page.has_more,
+            )
 
     def open_session(
         self,
@@ -359,32 +451,41 @@ class Harness:
         with self.repository.transaction():
             self._access(caller, workspace_id)
             require_limit(limit)
-            start = self._read_cursor(caller, workspace_id, cursor, task_id, "changes")
-            if task_id is None:
-                task_id = start.task_id
-            history = self.repository.changes(workspace_id, after=start.position)
-            changes = [
-                c
-                for c in history
-                if (task_id is None or c.update.task_id == task_id)
-                and self._visible(caller, c.update)
-            ]
-            page = changes[:limit]
-            position = (
-                page[-1].sequence
-                if len(changes) > limit
-                else history[-1].sequence
-                if history
-                else start.position
-            )
-            next_cursor = self._cursor(caller, workspace_id, task_id, "changes", position)
-            self._audit(caller, workspace_id, "changes")
-            return ChangePage(
-                next_cursor,
-                [Revision(c.update, c.actor, c.client) for c in page],
-                task_id,
-                has_more=len(changes) > limit,
-            )
+            return self._changes(caller, workspace_id, cursor, task_id, limit)
+
+    def _changes(
+        self,
+        caller: Caller,
+        workspace_id: str,
+        cursor: str,
+        task_id: str | None,
+        limit: int,
+    ) -> ChangePage:
+        start = self._read_cursor(caller, workspace_id, cursor, task_id, "changes")
+        if task_id is None:
+            task_id = start.task_id
+        history = self.repository.changes(workspace_id, after=start.position)
+        changes = [
+            c
+            for c in history
+            if (task_id is None or c.update.task_id == task_id) and self._visible(caller, c.update)
+        ]
+        page = changes[:limit]
+        position = (
+            page[-1].sequence
+            if len(changes) > limit
+            else history[-1].sequence
+            if history
+            else start.position
+        )
+        next_cursor = self._cursor(caller, workspace_id, task_id, "changes", position)
+        self._audit(caller, workspace_id, "changes")
+        return ChangePage(
+            next_cursor,
+            [Revision(c.update, c.actor, c.client) for c in page],
+            task_id,
+            has_more=len(changes) > limit,
+        )
 
     def _sources(
         self,

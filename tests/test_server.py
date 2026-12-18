@@ -98,6 +98,8 @@ def test_two_mcp_clients_share_review_and_reconnect(pilot: Pilot, client: TestCl
         assert initialised["result"]["serverInfo"]["name"] == "SIMple"
     available = rpc(client, alice, "tools/list", {})["result"]["tools"]
     assert {t["name"] for t in available} == {
+        "connect",
+        "sync",
         "open_session",
         "join_workspace",
         "read_workspace",
@@ -185,6 +187,29 @@ def test_two_mcp_clients_share_review_and_reconnect(pilot: Pilot, client: TestCl
         )
         assert len(changes["changes"]) == 4
         assert changes["changes"][2]["update"]["status"] == "accepted"
+
+
+def test_connect_works_across_clients_after_local_setup(tmp_path: Path) -> None:
+    directory = tmp_path / "team"
+    setup = CliRunner().invoke(
+        cli_app,
+        ["setup", "reading", "--directory", str(directory), "--client", "one", "--client", "two"],
+    )
+    assert setup.exit_code == 0, setup.output
+    first, second = [(directory / f"{name}.token").read_text().strip() for name in ("one", "two")]
+    assert first != second and first not in setup.output and second not in setup.output
+    app = create_app(directory / "workspace.sqlite3")
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        args = {"workspace_id": "reading", "intent": "Write", "request_id": "start"}
+        writer = tool(client, first, "connect", args)
+        assert tool(client, first, "connect", args)["session_id"] == writer["session_id"]
+        response = client.post(
+            "/api/connect", headers=headers(second), json={**args, "intent": "Illustrate"}
+        )
+        assert response.status_code == 200
+        assert response.json()["peers"][0]["intent"] == "Write"
+        sync = {"session_id": writer["session_id"], "cursor": writer["cursor"]}
+        assert tool(client, first, "sync", sync)["peers"][0]["intent"] == "Illustrate"
 
 
 @pytest.mark.parametrize("endpoint", ["/mcp", "/api/read_workspace"])
@@ -341,7 +366,7 @@ async def sdk_exchange(app: ServiceBoundary, token: str) -> None:
         transport = streamable_http_client("http://127.0.0.1:8000/mcp", http_client=http)
         async with Client(transport) as client:
             tools = await client.list_tools()
-            assert len(tools.tools) == 7
+            assert {"connect", "sync"} <= {t.name for t in tools.tools}
             joined = await client.call_tool(
                 "join_workspace",
                 {

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -23,6 +24,7 @@ from simple_framework.harness import Harness
 from simple_framework.local_validation import run_case
 from simple_framework.reuse import packet_json
 from simple_framework.sqlite import SQLiteRepository
+from simple_framework.validation import require_text
 
 app = typer.Typer(help="Share selected work between local pilot sessions.", no_args_is_help=True)
 admin_app = typer.Typer(help="Provision the pilot as the trusted database operator.")
@@ -75,6 +77,68 @@ def _dependencies(references: list[str] | None) -> list[Dependency]:
             raise InvalidRequest("Use --derived-from UPDATE_ID@REVISION")
         result.append({"update_id": update_id, "revision": int(revision)})
     return result
+
+
+@app.command("setup")
+def setup(
+    workspace: str,
+    directory: Annotated[Path, typer.Option(help="New private directory outside the project.")],
+    client: Annotated[list[str], typer.Option(help="One name per client. Repeat as needed.")],
+    user: Annotated[str, typer.Option()] = "local",
+) -> None:
+    """Create a shared task and separate contributor tokens for one person's clients."""
+    if len(set(client)) != len(client) or any(
+        not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name) for name in client
+    ):
+        raise typer.BadParameter("Use distinct lowercase client names with letters, digits, - or _")
+    directory = directory.resolve()
+    database = directory / "workspace.sqlite3"
+    try:
+        require_text(workspace, "Workspace ID")
+        require_text(user, "User")
+        directory.mkdir(parents=True, mode=0o700)
+        with SQLiteRepository(database) as repository:
+            admin = Administration(repository)
+            admin.create_workspace(workspace, workspace)
+            admin.create_task(workspace, "shared", "Shared work")
+            for name in client:
+                token = admin.register_client(user, name, "local", "contributor")
+                descriptor = os.open(
+                    directory / f"{name}.token", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+                )
+                with os.fdopen(descriptor, "w") as file:
+                    file.write(token + "\n")
+            admin.set_membership(workspace, user, True)
+    except (HarnessError, sqlite3.Error, OSError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    _emit({"workspace": workspace, "database": str(database), "clients": client})
+
+
+@app.command("connect")
+def connect(
+    ctx: typer.Context,
+    workspace: str,
+    intent: str,
+    request_id: Annotated[str, typer.Option()],
+    task: Annotated[str, typer.Option()] = "shared",
+    owns: Annotated[list[str] | None, typer.Option()] = None,
+    collaborates_on: Annotated[list[str] | None, typer.Option()] = None,
+) -> None:
+    """Share original intent and retrieve open collaborators and recent task updates."""
+    with _repository(ctx) as repository:
+        _emit(
+            Harness(repository).connect(
+                _caller(repository), workspace, intent, request_id, task, owns, collaborates_on
+            )
+        )
+
+
+@app.command("sync")
+def sync(ctx: typer.Context, session: str, cursor: str) -> None:
+    """Check for new task updates and open collaborators."""
+    with _repository(ctx) as repository:
+        _emit(Harness(repository).sync(_caller(repository), session, cursor))
 
 
 @app.command("open")

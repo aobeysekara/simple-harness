@@ -86,6 +86,65 @@ def post(
     )
 
 
+def test_connect_shares_only_open_peers_and_visible_task_updates(
+    repository: SQLiteRepository, pilot: Pilot
+) -> None:
+    admin, harness, alice, bob, _ = pilot
+    admin.register_source("team", "private", "Draft", ["alice"], ["alice-agent"])
+    admin.create_task("team", "other", "Other task")
+    author = authenticate(repository, alice)
+    reader = authenticate(repository, bob)
+    first = harness.connect(author, "team", "Choose topics", "start", "plan", ["topics"])
+    other = harness.connect(author, "team", "Unrelated", "other", "other")
+    harness.post_update(author, other.session_id, "progress", "Elsewhere", "other", [])
+    harness.post_update(author, first.session_id, "finding", "Draft", "draft", ["private"])
+    progress = harness.post_update(author, first.session_id, "progress", "Ready", "ready", [])
+    second = harness.connect(reader, "team", "Illustrate", "start", "plan")
+    assert [peer.intent for peer in second.peers] == ["Choose topics"]
+    assert second.peers[0].owns == ["topics"]
+    assert second.updates == [progress]
+    with pytest.raises(Conflict):
+        harness.connect(reader, "team", "Changed", "start", "plan")
+    with pytest.raises(AccessDenied):
+        harness.sync(author, second.session_id, second.cursor)
+    harness.end_session(author, first.session_id, "end", "Check the figures", [])
+    refreshed = harness.sync(reader, second.session_id, second.cursor)
+    assert refreshed.peers == []
+    assert [u.text for u in refreshed.updates] == ["Check the figures"]
+
+
+@pytest.mark.parametrize("revoked", ["membership", "user", "client", "credential"])
+def test_revoked_participants_stop_appearing_as_owners(
+    repository: SQLiteRepository, pilot: Pilot, revoked: str
+) -> None:
+    admin, harness, alice, bob, _ = pilot
+    harness.connect(authenticate(repository, alice), "team", "Write", "start", "plan")
+    if revoked == "membership":
+        admin.set_membership("team", "alice", False)
+    elif revoked == "user":
+        admin.set_user_active("alice", False)
+    elif revoked == "client":
+        admin.set_client_active("alice-agent", False)
+    else:
+        admin.revoke_credential(alice)
+    reader = harness.connect(authenticate(repository, bob), "team", "Read", "start", "plan")
+    assert not reader.peers
+
+
+def test_connect_limits_history_and_keeps_the_latest_revision(
+    repository: SQLiteRepository, pilot: Pilot, mocker: MockerFixture
+) -> None:
+    _, harness, alice, bob, _ = pilot
+    author = authenticate(repository, alice)
+    session = harness.open_session(author, "team", "plan", "start")
+    for i in range(12):
+        harness.post_update(author, session.id, "progress", str(i), str(i), [])
+    mocker.patch.object(repository, "changes", side_effect=AssertionError("Full history"))
+    reader = harness.connect(authenticate(repository, bob), "team", "Read", "start", "plan")
+    assert reader.older_updates
+    assert [u.text for u in reader.updates] == [str(i) for i in range(2, 12)]
+
+
 def test_open_session_skips_history_and_keeps_ownership_retries_and_access(
     repository: SQLiteRepository, pilot: Pilot, mocker: MockerFixture
 ) -> None:

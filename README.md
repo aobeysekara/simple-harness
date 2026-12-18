@@ -10,6 +10,17 @@ Use it through Python, the command line or an optional Model Context Protocol (M
 
 **Experimental alpha.** APIs may change. Automated checks cover the collaboration rules; productivity gains and two-person usability are not established. A maintained Markdown file may be enough for a small team.
 
+## Connect two sessions
+
+After [one local setup](docs/shared-service.md#work-on-one-project), ask each agent to connect to the same workspace. For example, in Codex CLI and Claude Code respectively,
+
+```text
+$simple connect adventure Help me write the quests.
+/simple connect adventure Animate the characters.
+```
+
+Each session shares its plan, sees open collaborators and checks for updates at checkpoints. The agent chooses what to share. The harness does not copy chats or run models.
+
 ## Try it
 
 Install [uv](https://docs.astral.sh/uv/) and use Python 3.12:
