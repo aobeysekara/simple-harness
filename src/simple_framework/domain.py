@@ -149,6 +149,18 @@ class Session(Record):
 
 
 @dataclass(frozen=True, kw_only=True)
+class Participant(Record):
+    """Describe the work a session shares with its task."""
+
+    task_id: str
+    user: str
+    client: str
+    intent: str
+    owns: list[str]
+    collaborates_on: list[str]
+
+
+@dataclass(frozen=True, kw_only=True)
 class Source(Record):
     """Record a source reference and its permitted users and clients."""
 
@@ -310,6 +322,18 @@ class WorkspaceView:
     cursor: str
     next_page: str | None
     task_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Connection:
+    """Return open collaborators and permitted work for one task."""
+
+    session_id: str
+    peers: list[Participant]
+    updates: list[Update]
+    cursor: str
+    has_more: bool = False
+    older_updates: bool = False
 
 
 @dataclass(frozen=True)

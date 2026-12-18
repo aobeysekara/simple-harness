@@ -86,6 +86,33 @@ def post(
     )
 
 
+def test_connect_shares_only_open_peers_and_visible_task_updates(
+    repository: SQLiteRepository, pilot: Pilot
+) -> None:
+    admin, harness, alice, bob, _ = pilot
+    admin.register_source("team", "private", "Draft", ["alice"], ["alice-agent"])
+    admin.create_task("team", "other", "Other task")
+    author = authenticate(repository, alice)
+    reader = authenticate(repository, bob)
+    first = harness.connect(author, "team", "Choose topics", "start", "plan", ["topics"])
+    other = harness.connect(author, "team", "Unrelated", "other", "other")
+    harness.post_update(author, other.session_id, "progress", "Elsewhere", "other", [])
+    harness.post_update(author, first.session_id, "finding", "Draft", "draft", ["private"])
+    progress = harness.post_update(author, first.session_id, "progress", "Ready", "ready", [])
+    second = harness.connect(reader, "team", "Illustrate", "start", "plan")
+    assert [peer.intent for peer in second.peers] == ["Choose topics"]
+    assert second.peers[0].owns == ["topics"]
+    assert second.updates == [progress]
+    with pytest.raises(Conflict):
+        harness.connect(reader, "team", "Changed", "start", "plan")
+    with pytest.raises(AccessDenied):
+        harness.sync(author, second.session_id, second.cursor)
+    harness.end_session(author, first.session_id, "end", "Check the figures", [])
+    refreshed = harness.sync(reader, second.session_id, second.cursor)
+    assert refreshed.peers == []
+    assert [u.text for u in refreshed.updates] == ["Check the figures"]
+
+
 def test_open_session_skips_history_and_keeps_ownership_retries_and_access(
     repository: SQLiteRepository, pilot: Pilot, mocker: MockerFixture
 ) -> None:

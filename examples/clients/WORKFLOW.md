@@ -22,4 +22,4 @@ Do not upload conversations, private reasoning, credentials or unrelated files. 
 
 Missing context or budget is explicit, and ordinary acceptance does not approve reusable guidance.
 
-The harness provides seven core tools. Your existing host owns model calls and native conversation history; SIMple stores only the selected contributions you explicitly share.
+For active collaboration, use the [simple skill](simple/SKILL.md). Your host owns model calls and conversation history.

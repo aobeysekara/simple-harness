@@ -12,6 +12,7 @@ from simple_framework.domain import (
     Caller,
     ChangePage,
     Conflict,
+    Connection,
     ContextPacket,
     Correction,
     Dependency,
@@ -30,6 +31,24 @@ class Input(BaseModel):
     """Reject unexpected fields and type coercion at the service boundary."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class ConnectInput(Input):
+    """Declare one session's public task intent."""
+
+    workspace_id: str
+    intent: str
+    request_id: str
+    task_id: str = "shared"
+    owns: list[str] | None = None
+    collaborates_on: list[str] | None = None
+
+
+class SyncInput(Input):
+    """Read one session's task changes."""
+
+    session_id: str
+    cursor: str
 
 
 class OpenInput(Input):
@@ -112,6 +131,8 @@ class ReviewInput(Input):
 
 
 CORE_OPERATIONS = (
+    "connect",
+    "sync",
     "open_session",
     "join_workspace",
     "read_workspace",
@@ -121,6 +142,8 @@ CORE_OPERATIONS = (
     "prepare_context",
 )
 INPUTS: dict[str, type[Input]] = {
+    "connect": ConnectInput,
+    "sync": SyncInput,
     "open_session": OpenInput,
     "join_workspace": JoinInput,
     "read_workspace": ReadInput,
@@ -134,8 +157,20 @@ INPUTS: dict[str, type[Input]] = {
 
 def dispatch(
     harness: Harness, caller: Caller, request: Input
-) -> Session | Joined | WorkspaceView | Update | ChangePage | ContextPacket:
+) -> Session | Joined | WorkspaceView | Update | ChangePage | ContextPacket | Connection:
     """Map validated requests to explicit, statically checked application calls."""
+    if isinstance(request, ConnectInput):
+        return harness.connect(
+            caller,
+            request.workspace_id,
+            request.intent,
+            request.request_id,
+            request.task_id,
+            request.owns,
+            request.collaborates_on,
+        )
+    if isinstance(request, SyncInput):
+        return harness.sync(caller, request.session_id, request.cursor)
     # JoinInput inherits OpenInput and must be handled first.
     if isinstance(request, JoinInput):
         return harness.join_workspace(

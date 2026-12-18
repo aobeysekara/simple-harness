@@ -2,7 +2,55 @@
 
 The service owns the database. Each client receives its own token and connects through HTTP or MCP.
 
-## Start locally
+## Work on one project
+
+For one person using several clients, create a private directory outside the project. Run these commands from the harness checkout.
+
+```sh
+uv sync --locked --extra server --python 3.12
+project="$HOME/.simple/adventure"
+uv run --locked --extra server simple setup adventure --directory "$project" --client codex --client claude --client qwen
+uv run --locked --extra server simple-serve --db "$project/workspace.sqlite3"
+```
+
+Setup creates the workspace, a task named `shared` and separate contributor tokens for one user. It refuses an existing directory. Keep the database and token directory private. Use separate users for independent review.
+
+Configure the [Codex connection](../examples/clients/codex.toml) or [Claude Code connection](../examples/clients/claude.mcp.json) once. Copy the [simple skill](../examples/clients/simple/SKILL.md) into each host's skills directory from the checkout.
+
+```sh
+mkdir -p ~/.agents/skills ~/.claude/skills
+cp -R examples/clients/simple ~/.agents/skills/
+cp -R examples/clients/simple ~/.claude/skills/
+```
+
+In each launch environment, set only that client's token. For example, start Codex CLI with
+
+```sh
+SIMPLE_TOKEN="$(cat "$HOME/.simple/adventure/codex.token")" codex
+```
+
+Use the corresponding token when starting Claude Code or another host. Give each parent session its own instruction.
+
+```text
+$simple connect adventure Write the quests and coordinate the wave action.
+/simple connect adventure Animate the characters and coordinate the wave action.
+```
+
+For Qwen through Ollama, use a host with MCP tools or call the HTTP operations from your agent loop. Send the same JSON arguments to `POST /api/connect` and `POST /api/sync`. Keep the bearer token in the host. The model never needs it.
+
+```json
+{"workspace_id":"adventure","intent":"Animate characters","owns":["animation"],"collaborates_on":["wave"],"request_id":"unique-start-id"}
+```
+
+Save the returned session ID and cursor. A sync request looks like this.
+
+```json
+{"session_id":"SESSION_ID","cursor":"CURSOR"}
+```
+
+Connect returns the latest ten permitted contributions on this task and flags older work. Sync returns up to ten revisions per call. Continue with the returned cursor while `has_more` is true. Open peers may be offline. Their declarations describe plans and grant no exclusive rights. Use `prepare_context` to check guidance before acting on it.
+
+## Start the reading group demo
 
 ```sh
 uv sync --locked --extra server --python 3.12
