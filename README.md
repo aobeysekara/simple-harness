@@ -26,7 +26,7 @@ In Claude Code, connect to the same workspace.
 /simple connect adventure Animate the characters.
 ```
 
-Each session shares its plan and sees open collaborators. The skill asks the agent to check for changes at checkpoints. There are no background notifications or file locks.
+Each session shares its plan and sees open collaborators. The skill asks the agent to check for changes at checkpoints. SIMple does not lock project files or send background notifications.
 
 For Qwen through Ollama, use an MCP host or call the [HTTP operations](docs/shared-service.md#connect-over-http) from your agent loop. The host runs the model and chooses what to share.
 

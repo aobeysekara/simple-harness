@@ -146,7 +146,7 @@ def test_connect_limits_history_and_keeps_the_latest_revision(
 
 
 def test_sync_recovers_unacknowledged_pages_and_rejects_other_sessions(
-    repository: SQLiteRepository, pilot: Pilot
+    repository: SQLiteRepository, pilot: Pilot, mocker: MockerFixture
 ) -> None:
     _, harness, alice, bob, _ = pilot
     writer = authenticate(repository, alice)
@@ -159,6 +159,7 @@ def test_sync_recovers_unacknowledged_pages_and_rejects_other_sessions(
         harness.sync(reader, start.session_id, other.cursor)
     for i in range(11):
         harness.post_update(writer, owner.session_id, "progress", str(i), str(i), [])
+    mocker.patch.object(repository, "changes", side_effect=AssertionError("Full backlog"))
     lost = harness.sync(reader, start.session_id, start.cursor)
     assert lost.has_more
     with SQLiteRepository(repository.path) as reopened:

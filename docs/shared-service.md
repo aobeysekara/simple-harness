@@ -59,7 +59,9 @@ A new connection returns the latest ten permitted contributions on this task and
 
 Store the session ID outside the conversation. Pass the cursor to `sync` only after processing the whole page. This acknowledges the page. The service saves the furthest acknowledged position per session. A cursor from another session cannot advance it.
 
-After losing a response or a cursor, call `sync` with only the session ID. It returns the plan and replays unacknowledged events under current permissions. Repeat the exact original `connect` request to recover a lost session ID and the recent history at the checkpoint. Process pending pages before making decisions.
+If you lose the initial response or session ID, repeat the exact original `connect` request. This returns recent history at the saved checkpoint.
+
+After losing a sync response or cursor, call `sync` with only the session ID. It returns the plan and replays unacknowledged events under current permissions. Process pending pages before making decisions.
 
 Repeated delivery is possible. Deduplicate contributions by ID and revision. Deduplicate validation events by run ID. Save the request ID and arguments before a write so a lost response can be retried exactly.
 

@@ -39,6 +39,8 @@ class Repository(Protocol):
         """Return detached changes after the exclusive position, in sequence order."""
         ...
 
-    def recent_changes(self, workspace_id: str) -> Iterator[Change]:
-        """Yield workspace changes from newest to oldest."""
+    def iter_changes(
+        self, workspace_id: str, after: int = 0, *, newest_first: bool = False
+    ) -> Iterator[Change]:
+        """Yield workspace changes after the exclusive position in the requested order."""
         ...

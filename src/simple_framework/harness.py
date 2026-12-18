@@ -250,7 +250,7 @@ class Harness:
             recent: dict[str, Revision] = {}
             position = saved.position if saved else 0
             pending = False
-            for change in self.repository.recent_changes(workspace_id):
+            for change in self.repository.iter_changes(workspace_id, newest_first=True):
                 if saved and change.sequence > saved.position:
                     if self._in_feed(caller, change, task_id, True):
                         pending = True
@@ -538,7 +538,7 @@ class Harness:
         more = False
         refresh = False
         connected = mode != "changes"
-        for change in self.repository.changes(workspace_id, after=after):
+        for change in self.repository.iter_changes(workspace_id, after=after):
             update = change.update
             if self._in_feed(caller, change, task_id, connected):
                 if len(page) == limit:
@@ -738,7 +738,7 @@ class Harness:
                 correction=metadata,
                 goals=list(goal_tags),
             )
-            if kind in {"decision", "handover"} or (not previous and kind != "question"):
+            if kind in {"decision", "handover"} or (references and kind != "question"):
                 self._require_current(update)
             self.repository.save(replace(session, last_seen_at=now))
             return self._save_update(caller, update, key, digest)

@@ -133,19 +133,17 @@ class SQLiteRepository:
 
     def changes(self, workspace_id: str, after: int = 0) -> list[Change]:
         """Read workspace changes after the exclusive sequence position."""
-        rows = self.connection.execute(
-            "SELECT sequence, payload, actor, client FROM changes "
-            "WHERE workspace_id = ? AND sequence > ? ORDER BY sequence",
-            (workspace_id, after),
-        ).fetchall()
-        return [_change(*row) for row in rows]
+        return list(self.iter_changes(workspace_id, after))
 
-    def recent_changes(self, workspace_id: str) -> Iterator[Change]:
-        """Yield workspace changes from newest to oldest."""
+    def iter_changes(
+        self, workspace_id: str, after: int = 0, *, newest_first: bool = False
+    ) -> Iterator[Change]:
+        """Yield workspace changes after the exclusive position in the requested order."""
+        order = "DESC" if newest_first else "ASC"
         rows = self.connection.execute(
             "SELECT sequence, payload, actor, client FROM changes "
-            "WHERE workspace_id = ? ORDER BY sequence DESC",
-            (workspace_id,),
+            f"WHERE workspace_id = ? AND sequence > ? ORDER BY sequence {order}",
+            (workspace_id, after),
         )
         for row in rows:
             yield _change(*row)

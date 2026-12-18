@@ -515,6 +515,28 @@ def test_failed_replay_reaches_connected_consumers_and_blocks_stale_decisions(lo
     )
 
 
+def test_amendment_cannot_introduce_a_failed_correction(loop: Loop) -> None:
+    proposal = propose(loop)
+    record(loop, proposal)
+    accepted = approve(loop, proposal)
+    original = loop.harness.post_update(
+        loop.author, loop.session.id, "progress", "Checking", "start", []
+    )
+    record(loop, accepted, "failed", "rerun")
+    with pytest.raises(Conflict, match="revalidation"):
+        loop.harness.post_update(
+            loop.author,
+            loop.session.id,
+            "progress",
+            "Applied",
+            "apply",
+            [],
+            [{"update_id": accepted.id, "revision": accepted.revision}],
+            update_id=original.id,
+            expected_revision=original.revision,
+        )
+
+
 def test_later_failed_replay_withdraws_guidance_without_erasing_approval(loop: Loop) -> None:
     update = propose(loop)
     record(loop, update)
