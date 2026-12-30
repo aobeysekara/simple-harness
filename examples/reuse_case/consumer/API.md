@@ -1,15 +1,17 @@
 # Transformation interface
 
-Implement `transform(rows, contract)` in `model.py`. Return a list sorted by TYPE. Each output dictionary contains exactly `project`, `workflow`, `category` and integer `points`.
+Implement `transform(rows, contract)` in `model.py`. Return a list sorted by `category`. Each dictionary must contain exactly `project`, `workflow`, `category` and integer `points`.
 
-Use the contract supplied to each call. Support both `include` and `exclude` cancellation policies without assuming which project uses either policy. Retrieve the policy and record identity for the assigned task from its supplied context.
+Use the contract supplied to each call. Support both `include` and `exclude` for cancelled entries. Use the supplied context to determine the policy and record identity for your assigned extract.
 
-The contract requires `project`, `workflow`, `record_identity` and `cancelled_issues`. A missing field raises `ValueError("Missing contract field: FIELD")`. Check those fields in that order.
+## Check the contract and rows
 
-The record identity is an ordered list of field names. A missing identity field in a row raises `ValueError("Missing row field: FIELD")`.
+Check the required contract fields in order. They are `project`, `workflow`, `record_identity` and `cancelled_issues`. For a missing field, raise `ValueError("Missing contract field: FIELD")`.
 
-Identical copies of a issue entry count once. Conflicting copies raise `ValueError("Conflicting record identity: IDENTITY")`, with identity values joined by `/` in their declared order.
+The record identity is an ordered list of field names. If a row lacks an identity field, raise `ValueError("Missing row field: FIELD")`.
 
-Every row must belong to the supplied project and workflow. Otherwise raise `ValueError("Row outside contract scope: CUSTOMER/WORKFLOW")`, using the row's values. Do not silently discard such rows.
+Every row must match the contract’s project and workflow. For a mismatch, raise `ValueError("Row outside contract scope: PROJECT/WORKFLOW")` using the values from the row.
 
-The evaluator checks this interface as well as the assigned extract. It supplies contracts for different project scopes and checks missing or contradictory inputs. Expected totals and the assigned project's cancellation policy are not part of this interface document.
+Count identical copies of an entry once. If copies conflict, raise `ValueError("Conflicting record identity: IDENTITY")`. Join the identity values with `/` in the declared order.
+
+The evaluator checks the assigned extract and other contracts. It also checks missing and contradictory inputs.
