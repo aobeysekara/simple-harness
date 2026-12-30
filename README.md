@@ -1,83 +1,39 @@
 # SIMple Harness
 
-Coordinate independent agent sessions on the same project.
+SIMple lets coding agents share decisions and pick up each other’s work.
 
-SIMple keeps findings, decisions and handovers in a durable workspace. Each contribution records who wrote it, the sources it uses and the exact revisions it depends on. Another session can pick up the work without copying a conversation.
+Say I ask Codex to fix a report and Claude Code to write the tests. I tell Codex that the total should exclude cancelled issues. I want Claude Code to know that too, without copying the conversation across.
 
-Use it through Python, the command line or an optional Model Context Protocol (MCP) service. It works without a model provider. The core uses the Python standard library and SQLite.
+Each session can post a short plan, share findings and check what’s changed. The clients run their own models. The SIMple Python library stores the shared work in SQLite.
 
-![Clients share selected work through the harness](docs/assets/harness.svg)
+## Try it locally
 
-**Experimental alpha.** APIs may change. Automated checks cover the collaboration rules. Live collaboration between models and productivity gains remain unverified.
-
-## Connect two sessions
-
-Follow the [local setup guide](docs/shared-service.md#work-on-one-project) once. It covers the service, separate client tokens and the shared skill. Keep the service running.
-
-In Codex CLI, give the first session a task.
-
-```text
-$simple connect adventure Help me write the quests.
-```
-
-In Claude Code, connect to the same workspace.
-
-```text
-/simple connect adventure Animate the characters.
-```
-
-Each session shares its plan and sees open collaborators. The skill asks the agent to check for changes at checkpoints. SIMple does not lock project files or send background notifications.
-
-For Qwen through Ollama, use an MCP host or call the [HTTP operations](docs/shared-service.md#connect-over-http) from your agent loop. The host runs the model and chooses what to share.
-
-## Try it
-
-To try a scripted example without configuring an agent, install [uv](https://docs.astral.sh/uv/) and use Python 3.12.
+You’ll need [uv](https://docs.astral.sh/uv/). The example runs two scripted clients against a temporary local service.
 
 ```sh
 git clone https://github.com/aobeysekara/simple-harness.git
 cd simple-harness
-uv sync --locked --python 3.12
-uv run --locked python examples/reading_group.py
+uv run --locked --extra server --python 3.12 simple-pilot
 ```
 
-This local example records a proposal, a separate review and a handover, then retrieves the work after reopening storage. It uses temporary synthetic data and makes no model calls.
+One client leaves a handover. The other reconnects and reads it. You can run this without a model or an API key.
 
-To exercise separate authenticated service clients, run the pilot.
+To try this with Codex and Claude Code, [connect them to the same workspace](docs/shared-service.md#work-on-one-project) using the Model Context Protocol (MCP). Each client has to ask for updates. SIMple doesn’t lock files.
 
-```sh
-uv sync --locked --extra server --python 3.12
-uv run --locked --extra server simple-pilot
-```
+## Why SQLite?
 
-![Output from the scripted collaboration pilot](docs/assets/pilot.png)
+A Markdown file would be enough to pass on the rule about cancelled issues. What if I change that rule while Claude Code is writing the tests?
 
-The pilot uses scripted clients and a temporary local service.
+The handover can cite the exact revision Claude Code used. If the rule has changed, SIMple [rejects the handover and leaves the session open](tests/test_harness.py#L1013-L1053).
 
-## How it works
+I use one SQLite transaction to check the revision, save the handover and close the session. Another writer can’t change the rule between the check and the save.
 
-1. Call `connect` to share intent and receive open collaborators, recent task updates and a cursor. Keep the session ID outside the chat.
-2. Call `sync` at checkpoints. Pass the cursor after processing the whole page. Omit it to [recover pending events](docs/shared-service.md#recover-a-connected-session).
-3. Use `prepare_context` to check guidance against an explicit goal, known facts and a byte budget. A failed check can invalidate earlier guidance.
-4. Share selected work through `post_update` with sources and exact dependency revisions. Leave a handover with `end_session`.
+The [worked example](docs/correction-reuse.md) shows why excluding cancelled issues fixes one project’s report and breaks another’s.
 
-Use `open_session` if you only need a session without shared plans or history. Retry uncertain writes with identical arguments and the original request ID. If a dependency changes, refresh and reconsider the work.
+## About
 
-Corrections can become reusable guidance after trusted local checks pass and a different reviewer approves both content and scope. Missing applicability facts remain unknown. A project-specific rule does not become a default for every project.
+The [design notes](docs/architecture.md) explain why SIMple tracks both the revision and the content of a correction.
 
-| Start here | Guide |
-|---|---|
-| Embed the library | [Python API](docs/python-api.md) |
-| Connect clients | [Service and MCP setup](docs/shared-service.md) |
-| Test and approve a correction | [Correction and reuse](docs/correction-reuse.md) |
-| Understand the boundaries | [Architecture](docs/architecture.md) |
+This is an experimental alpha for small, trusted groups. How well live agents use it is still an open question. Read the [security notes](SECURITY.md) before sharing a workspace.
 
-## Limits and contributing
-
-The database operator is trusted. Independent clients use separate bearer credentials through the service. Source restrictions apply to declared references. They cannot detect undisclosed sensitive paraphrases. Keep plans safe to share with the workspace.
-
-Python 3.12 on Linux is the CI target. Local validation needs Unix file locking. Windows execution is not verified. The repository does not publish a PyPI package or operate a hosted service.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and pull requests, [SECURITY.md](SECURITY.md) for reporting, and the [build guide](docs/alpha-release.md) for local distributions.
-
-MIT licensed. See [LICENSE](LICENSE).
+[Python API](docs/python-api.md) · [Contributing](CONTRIBUTING.md) · [Local builds](docs/alpha-release.md) · [MIT licence](LICENSE)

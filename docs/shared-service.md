@@ -1,127 +1,148 @@
-# Connect clients
+# Connect two clients
 
-The service owns the database. Each client receives its own token and connects through HTTP or MCP.
+Give each client a token for the same workspace. Both clients talk to the service over HTTP or the Model Context Protocol (MCP). Only the operator needs the SQLite file.
 
 ## Work on one project
 
-For one person using several clients, create a private directory outside the project. Run these commands from the harness checkout.
+Start in the repository root with [uv](https://docs.astral.sh/uv/) installed. This example uses a workspace called `report`. Keep the database and tokens outside the checkout.
+
+Run setup once. Choose a new directory. Setup refuses to overwrite an existing one.
 
 ```sh
 uv sync --locked --extra server --python 3.12
-project="$HOME/.simple/adventure"
-uv run --locked --extra server simple setup adventure --directory "$project" --client codex --client claude --client qwen
-uv run --locked --extra server simple-serve --db "$project/workspace.sqlite3"
+uv run --locked --extra server simple setup report \
+  --directory "$HOME/.simple/report" --client codex --client claude
 ```
 
-Setup creates the workspace, a task named `shared` and separate contributor tokens for one user. It refuses an existing directory. Keep the database and token directory private. Use separate users for independent review.
+This creates a task called `shared` and two contributor tokens for one user. You can add `--client qwen` to the setup command for a third client. Review needs a different user with reviewer credentials.
 
-Configure the [Codex connection](../examples/clients/codex.toml) or [Claude Code connection](../examples/clients/claude.mcp.json) once. Copy the [simple skill](../examples/clients/simple/SKILL.md) into each host's skills directory from the checkout.
+Start the service and leave this terminal open. Use the same command to restart it.
 
 ```sh
-mkdir -p ~/.agents/skills ~/.claude/skills
-cp -R examples/clients/simple ~/.agents/skills/
-cp -R examples/clients/simple ~/.claude/skills/
+uv run --locked --extra server simple-serve \
+  --db "$HOME/.simple/report/workspace.sqlite3"
 ```
 
-Start each client in its own terminal with only its own token.
+Add the [Codex settings](../examples/clients/codex.toml) and [Claude Code settings](../examples/clients/claude.mcp.json) to the respective hosts. Both read `SIMPLE_TOKEN` from the environment and use `http://127.0.0.1:8000/mcp` by default.
+
+Install the [shared skill](../examples/clients/simple/SKILL.md) once. If you already have a skill named `simple`, compare it with the example before copying.
 
 ```sh
-SIMPLE_TOKEN="$(cat "$HOME/.simple/adventure/codex.token")" codex
-SIMPLE_TOKEN="$(cat "$HOME/.simple/adventure/claude.token")" claude
+mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills"
+cp -R examples/clients/simple "$HOME/.agents/skills/"
+cp -R examples/clients/simple "$HOME/.claude/skills/"
 ```
 
-Give each parent session its own instruction.
+Open a second terminal in the project you want to work on. Start Codex.
+
+```sh
+SIMPLE_TOKEN="$(cat "$HOME/.simple/report/codex.token")" codex
+```
+
+Give it a task.
 
 ```text
-$simple connect adventure Write the quests and coordinate the wave action.
-/simple connect adventure Animate the characters and coordinate the wave action.
+$simple connect report Check whether the report counts cancelled issues.
 ```
+
+In a third terminal, start Claude Code in the same project.
+
+```sh
+SIMPLE_TOKEN="$(cat "$HOME/.simple/report/claude.token")" claude
+```
+
+Ask it to work on the tests.
+
+```text
+/simple connect report Write tests for how the report handles cancelled issues.
+```
+
+The second client should see the first session’s plan. The first client can check for changes with `sync`. An open session can be offline. Check the plans before editing the same file. Matching responsibilities appear in `overlaps`, but the service doesn’t lock files.
 
 ## Connect over HTTP
 
-For Qwen through Ollama, use a host with MCP tools or call the HTTP operations from your agent loop. Send JSON requests to `http://127.0.0.1:8000` with `Authorization: Bearer TOKEN`. Keep the bearer token in the host.
+A client without MCP support can call the same operations at `POST /api/OPERATION`. For example, an agent loop using Qwen through Ollama can send the following requests.
 
-Start with `POST /api/connect`. Generate a unique request ID for each new session.
+Use `http://127.0.0.1:8000` as the base URL. Send JSON and set `Authorization: Bearer TOKEN` in the host. Keep the token out of prompts.
 
-```json
-{"workspace_id":"adventure","intent":"Animate characters","owns":["animation"],"collaborates_on":["wave"],"request_id":"unique-start-id"}
-```
-
-Save the returned session ID and cursor. After processing the response, call `POST /api/sync`.
+Send this body to `POST /api/connect`. Pick a unique request ID for each new session.
 
 ```json
-{"session_id":"SESSION_ID","cursor":"CURSOR"}
+{
+  "workspace_id": "report",
+  "intent": "Check the report totals",
+  "owns": ["totals"],
+  "collaborates_on": ["cancelled issues"],
+  "request_id": "check-totals-1"
+}
 ```
 
-A new connection returns the latest ten permitted contributions on this task and flags older work. Sync returns up to ten events per call. Continue with the returned cursor while `has_more` is true. Open peers may be offline. Their declarations describe plans and grant no exclusive rights. Use `prepare_context` to check guidance before acting on it.
+The response contains up to ten recent contributions you can read on this task. If `older_updates` is true, you can request earlier work with `read_workspace`.
+
+Save the session ID and cursor outside the conversation. After processing the whole page, send the returned values to `POST /api/sync`.
+
+```json
+{"session_id": "SESSION_ID", "cursor": "CURSOR"}
+```
+
+Each call returns up to ten events. Continue while `has_more` is true. Use `prepare_context` before relying on earlier advice.
+
+Reviewers use `POST /api/review_update` with their own credentials. The service keeps review out of the MCP tools.
 
 ## Recover a connected session
 
-Store the session ID outside the conversation. Pass the cursor to `sync` only after processing the whole page. This acknowledges the page. The service saves the furthest acknowledged position per session. A cursor from another session cannot advance it.
+Returning a cursor acknowledges its page. SIMple saves the furthest point that session has acknowledged.
 
-If you lose the initial response or session ID, repeat the exact original `connect` request. This returns recent history at the saved checkpoint.
+| What went wrong | What to do |
+| --- | --- |
+| You lost the initial reply or session ID | Repeat the original `connect` request with the same arguments and request ID. |
+| You lost a page or a permission change invalidated the cursor | Call `sync` with just the session ID. Process pending pages before making a decision. |
+| A write timed out or the service withheld its reply | The write may have succeeded. Retry with the original request ID and identical arguments once you have access. |
+| Authentication failed | Stop sharing until the operator restores access. |
 
-After losing a sync response or cursor, call `sync` with only the session ID. It returns the plan and replays unacknowledged events under current permissions. Process pending pages before making decisions.
+A page can arrive twice. Identify a contribution by its ID and revision. Identify a check by its run ID.
 
-Repeated delivery is possible. Deduplicate contributions by ID and revision. Deduplicate validation events by run ID. Save the request ID and arguments before a write so a lost response can be retried exactly.
+Check `validations` for new results, including checks on approved guidance from other tasks. If `refresh_context` is true, call `prepare_context` again. A change elsewhere can affect your work without revealing the other task’s text.
 
-Check `overlaps` for matching responsibilities. Matching ignores case and surrounding whitespace. Compare plans for broader conflicts. These checks do not lock files.
-
-The `validations` list includes permitted checks on this task and approved reusable guidance from other tasks. An amendment elsewhere can set `refresh_context` without including another task's text. Refresh guidance before using it. In `get_updates`, a validation event carries the original revision and a separate `validation` field.
+For a session opened with `open_session`, follow the [client workflow](../examples/clients/WORKFLOW.md). It uses a different recovery procedure.
 
 ## Start the reading group demo
 
-```sh
-uv sync --locked --extra server --python 3.12
-uv run --locked simple demo setup --directory .simple/demo
-uv run --locked --extra server simple-serve --db .simple/demo/workspace.sqlite3
-```
-
-Setup creates workspace `reading`, task `first-week`, and separate Alice, Bob and reviewer token files. It refuses an existing directory. The service listens at `http://127.0.0.1:8000/mcp` by default.
-
-Load only the participant's token into the terminal that launches their client:
+To try separate contributor and reviewer accounts, use the reading group example. Stop any service already using port 8000. Run the first command once.
 
 ```sh
-export SIMPLE_TOKEN="$(cat .simple/demo/alice.token)"
+uv run --locked --extra server simple demo setup --directory "$HOME/.simple/reading"
+uv run --locked --extra server simple-serve \
+  --db "$HOME/.simple/reading/workspace.sqlite3"
 ```
 
-Use `bob.token` for the other participant. Keep `reviewer.token` out of agent environments. Do not copy the database or token directory into a shared workspace.
-
-## Configure MCP
-
-The repository includes [Codex TOML](../examples/clients/codex.toml) and [Claude Code JSON](../examples/clients/claude.mcp.json) examples. Both use an environment variable rather than an embedded token. For other hosts, configure an authenticated HTTP MCP connection to the same endpoint.
-
-Give clients the [workspace instructions](../examples/clients/WORKFLOW.md). For bounded work:
-
-1. Call `open_session` with the workspace, task and a request ID.
-2. Call `prepare_context` with the task's goal, known facts and a byte budget.
-3. Post selected contributions using exact references.
-4. Refresh context at checkpoints and leave a handover through `end_session`.
-
-The server also exposes `join_workspace`, `read_workspace` and `get_updates` when history is explicitly needed. Session opening does not require paging through history. Clients discover operation schemas through MCP.
-
-HTTP uses the same operation names at `POST /api/OPERATION`. Include `Authorization: Bearer TOKEN`. Review is separate: `POST /api/review_update` requires a different user's reviewer credential and is not an agent tool.
+Use workspace `reading` and task `first-week`. Start each client with its own `alice.token` or `bob.token` from the demo directory. Reserve `reviewer.token` for Bob’s separate review of Alice’s work. Keep it out of agent environments.
 
 ## Separate machines
 
-Use an encrypted tunnel to the operator's loopback service, or an HTTPS reverse proxy. For example:
+Keep the service on the operator’s loopback address and use an encrypted tunnel. For example, run this on the client machine.
 
 ```sh
 ssh -N -L 8000:127.0.0.1:8000 user@service-machine
 ```
 
-Give the tunnel account forwarding access without database access. Each participant still needs a separate harness token.
+The forwarding account only needs access to the service port. Each client still needs its own token.
 
-For an HTTPS proxy, start the service with `--public-url https://simple.example.org`. Preserve Host and Authorization headers. The operator manages certificates and proxy configuration.
+If you use an HTTPS reverse proxy, start the service with `--public-url https://simple.example.org` using your public URL. Preserve the Host and Authorization headers. The operator manages certificates and proxy configuration. See the [security notes](../SECURITY.md).
 
 ## Check the connection
+
+The pilot starts its own temporary service. It uses two scripted clients and a separate reviewer account. It makes no model calls. To check a running workspace, connect both clients and confirm that the second can see the first session’s plan.
 
 ```sh
 uv run --locked --extra server simple-pilot
 ```
 
-![Scripted service checks](assets/pilot.png)
+The last few lines of a successful run look like this.
 
-The screenshot renders output from a real local run. The pilot uses two scripted clients, review, retries, reconnection and revocation. It stops its temporary service afterwards. It does not run models or demonstrate two-person usability.
-
-A withheld response may follow a committed write. Retry identical arguments with the same request ID. If permissions change, refresh context; if authentication fails, stop until access is restored. See [SECURITY.md](../SECURITY.md).
+```text
+PASS handover recovered after reconnect
+PASS revoked client denied
+PASS demo client access restored
+PASS local collaboration pilot; service stopped
+```
