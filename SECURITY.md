@@ -1,21 +1,29 @@
 # Security
 
-SIMple is an experimental collaboration harness for small, trusted groups. It is not a production identity service or a hostile-code sandbox.
+SIMple is an experimental alpha for small groups that trust the database operator. The operator can read and change everything in the database.
 
 ## Reporting
 
-Do not post vulnerability details or credentials in public issues. Use GitHub's **Security → Report a vulnerability** when available. Otherwise open an issue titled **Private security contact requested**, without details, and agree a private channel with the maintainer.
+Please keep vulnerability details and credentials out of public issues.
 
-Only the current alpha is maintained. No response-time commitment or long-term support policy is established.
+Use **Security → Report a vulnerability** on GitHub if the option is available. Otherwise, open an issue titled **Private security contact requested**. Leave out the details until you agree on a private channel with the maintainer.
 
-## Trust boundaries
+Only the current alpha receives maintenance. There’s no guaranteed response time or long-term support policy.
 
-- The local operator can read and change the database. Independent clients connect through the authenticated service and do not receive the database file.
-- Keep tokens separate and reserve reviewer credentials for review. Tokens have no automatic expiry or refresh. Revoke lost credentials.
-- The service binds to loopback by default. Use an encrypted tunnel or an HTTPS proxy for other machines.
-- Permissions apply to current reads, writes, history and retries. They cannot recall information already released.
-- Contributors declare sources. The harness propagates those restrictions but cannot detect undeclared sensitive content.
-- Accepted text is reference material, not permission to execute commands, deploy or publish.
-- The replay operator and checked-in test code remain trusted. Hashes identify bytes, not truth. Run untrusted code in a suitable external sandbox.
+## Who can read the work?
 
-Operators manage backups, retention and deletion. Use synthetic data for first evaluations. Read the [service guide](docs/shared-service.md) before connecting clients.
+Independent clients connect through the [service](docs/shared-service.md). Keep the database and token directory private. The operator manages backups, retention and deletion.
+
+- Give each client its own token. Tokens have no automatic expiry or refresh. Revoke a lost token. Keep reviewer credentials out of agent environments.
+- The service listens on loopback by default. For other machines, use an encrypted tunnel or an HTTPS reverse proxy.
+- Declare each source you use. SIMple checks access to those sources when someone reads the work, including through history or a retry.
+
+If someone paraphrases a private document without declaring it, SIMple can’t detect the omission. Revoking access stops future reads. Anyone who already received a copy can still have it.
+
+## What can a client run?
+
+Treat shared text as reference material. Accepting a contribution gives no permission to execute commands, publish work or deploy changes.
+
+The local validator runs code selected by the operator. A digest tells you which bytes the validator checked. It tells you nothing about whether the code is safe to run.
+
+The checker runs in a separate process with the operator’s permissions. Only use a checker and code you trust. Use an external sandbox for untrusted code and synthetic data for initial trials.

@@ -1,7 +1,14 @@
-# Documentation images
+# Documentation assets
 
-- `harness.svg` shows the runtime boundary between clients, the harness and local storage.
-- `pilot.png` renders the successful output in `pilot-output.txt` from a real local scripted run.
-- `cli.png` renders the CLI help in `cli-output.txt`.
+These files record an earlier version of the examples. For current commands, run the following from the repository root.
 
-The screenshots use a local HTML terminal-style layout and a fresh headless browser profile. They are not a product UI or live-agent trial. No desktop, conversation, credentials or operator paths appear in them.
+```sh
+uv run --locked simple --help
+uv run --locked --extra server simple-pilot
+```
+
+- [harness.svg](harness.svg) shows how clients reach the harness and SQLite. The [design notes](../architecture.md) explain which checks the harness performs.
+- [pilot.png](pilot.png) displays [output from a scripted run](pilot-output.txt). The pilot uses a temporary service without calling a model.
+- [cli.png](cli.png) displays [earlier command help](cli-output.txt). It predates `setup`, `connect` and `sync`.
+
+The terminal images use an HTML template to display the captured text. Keep credentials, operator paths and private conversations out of examples.

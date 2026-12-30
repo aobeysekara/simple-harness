@@ -1,30 +1,35 @@
-# Build and check
+# Build and check a local package
 
-The package is an experimental alpha under MIT. A version number does not imply a published package or production readiness.
+The repository is called `simple-harness`. The Python distribution is `simple-framework` and the import name is `simple_framework`.
 
-From a clean checkout with Python 3.12:
+Start from a clean checkout with Python 3.12. Run the [contributor checks](../CONTRIBUTING.md#check-a-change) first. Then build the wheel and source archive in `dist/`.
 
 ```sh
-uv sync --locked --extra server --python 3.12
-make test
-make lint
-uv run --locked --extra server simple-pilot
 uv build
-uv run --locked python scripts/check-dist.py
+uv run --locked --extra server python scripts/check-dist.py
 bash scripts/check-sdist.sh
 bash scripts/check-core.sh
 ```
 
-The checks validate metadata, licence files, typing information, excluded local data, tests from the extracted source and a clean core-only installation. CI runs these checks without model credentials.
+| Check | What it verifies |
+| --- | --- |
+| `check-dist.py` | Both packages have the expected version, licence and metadata. The script checks for common local paths, token files and databases. |
+| `check-sdist.sh` | The extracted source includes what the tests need. The tests import the package from that copy. |
+| `check-core.sh` | The wheel runs the reading group example and command line without the optional server libraries. It also checks the installed types. |
 
-To install a locally built wheel:
+The [quality workflow](../.github/workflows/quality.yml) runs these checks on Linux. Local replay needs Unix file locking.
+
+## Try the wheel
+
+Use a separate environment so you test the installed wheel. This example uses the version in [pyproject.toml](../pyproject.toml).
 
 ```sh
-python3.12 -m venv .venv
-.venv/bin/python -m pip install ./dist/simple_framework-0.1.0a1-py3-none-any.whl
-.venv/bin/simple --help
+uv venv --python 3.12 .simple/wheel-check
+uv pip install --python .simple/wheel-check/bin/python \
+  dist/simple_framework-0.1.0a1-py3-none-any.whl
+.simple/wheel-check/bin/simple --help
 ```
 
-The Python distribution remains named `simple-framework`; imports use `simple_framework`. The repository is named `simple-harness`. There is no verified PyPI install command.
+Choose a fresh directory for the environment. This installs a local build of the alpha.
 
-Check the exact commit and CI result before sharing a build. Record its SHA-256 digest. Keep databases, credentials, transcripts and local reports out of releases.
+Before sharing a build, check the exact commit and its quality run. Record the SHA-256 digest of the file you share. Keep databases, tokens, conversations and local reports out of release files.

@@ -2,13 +2,13 @@
 
 ## 0.1.0a1
 
-Experimental alpha with a typed Python library, local CLI and optional authenticated HTTP/MCP service.
+First experimental alpha. The Python API and commands may change.
 
-- Durable sessions, attributed contributions and handovers.
-- Exact dependency revisions, amendment history and idempotent writes.
-- Workspace membership, declared source restrictions and separate review authority.
-- Scoped corrections, trusted replay and explicit reuse approval.
-- Session opening without history and bounded context retrieval.
-- SQLite persistence, synthetic examples and automated quality checks.
+- Sessions can share plans, check for overlapping work and recover missed updates after reconnecting.
+- Each contribution records the author, client, declared sources and the revisions it depends on. Edits retain earlier revisions.
+- A client that loses a reply can repeat the original request without saving the same contribution twice.
+- A reviewer can accept or reject a specific revision. Reusing a correction on another task also requires passing checks and approval of its scope.
+- Clients can ask for guidance that fits a byte limit. A failed check can withdraw earlier guidance.
+- The Python library and command line use SQLite. Independent clients can connect through an optional service using HTTP or the Model Context Protocol.
 
-Compatibility may change during the alpha. This version does not imply a package release or production readiness.
+See the [build guide](docs/alpha-release.md) to try the wheel locally.

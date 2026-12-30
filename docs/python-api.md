@@ -1,56 +1,84 @@
-# Python API
+# Use SIMple from Python
 
-The package exports `Harness`, `Administration`, `authenticate`, `Repository` and the application errors. Record types live in `simple_framework.domain`. Storage adapters use explicit imports.
+This example starts two sessions. One asks how to count cancelled issues. The other sees the question the next time it checks for changes.
 
-Use a new database path for this example:
+From the repository root, run `uv sync --locked --python 3.12`. Save the example as `example.py` and run `uv run --locked python example.py`. It uses a temporary database, so you can run it again.
 
 ```python
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from simple_framework import Administration, Harness, authenticate
 from simple_framework.sqlite import SQLiteRepository
 
-with SQLiteRepository(Path(".simple/project.sqlite3")) as repository:
-    admin = Administration(repository)
-    admin.create_workspace("project", "Release planning")
-    admin.create_task("project", "checks", "Agree release checks")
-    token = admin.register_client("alice", "python-client", "local", "contributor")
-    admin.set_membership("project", "alice", True)
+with TemporaryDirectory() as directory:
+    with SQLiteRepository(Path(directory) / "report.sqlite3") as db:
+        admin = Administration(db)
+        admin.create_workspace("report", "Issue report")
+        admin.create_task("report", "shared", "Check the total")
+        first = admin.register_client("sam", "reporter", "local", "contributor")
+        second = admin.register_client("sam", "tester", "local", "contributor")
+        admin.set_membership("report", "sam", True)
 
-    caller = authenticate(repository, token)
-    harness = Harness(repository)
-    session = harness.open_session(caller, "project", "checks", request_id="open-1")
-    update = harness.post_update(
-        caller,
-        session.id,
-        kind="question",
-        text="Which checks must pass before release?",
-        request_id="question-1",
-        sources=[],
-    )
-    packet = harness.prepare_context(caller, "project", "checks", goal="release", facts={})
-    harness.end_session(caller, session.id, request_id="end-1")
-    print(update.id, packet.status)
+        harness = Harness(db)
+        reporter = authenticate(db, first)
+        tester = authenticate(db, second)
+        report = harness.connect(reporter, "report", "Check totals", "start-report")
+        tests = harness.connect(tester, "report", "Write tests", "start-tests")
+
+        harness.post_update(
+            reporter,
+            report.session_id,
+            kind="question",
+            text="Should the total include cancelled issues?",
+            request_id="ask-1",
+            sources=[],
+        )
+        page = harness.sync(tester, tests.session_id, tests.cursor)
+        question = page.updates[0]
+        print(question.text)
+        harness.end_session(
+            tester,
+            tests.session_id,
+            request_id="end-tests",
+            handover="Confirm the cancellation rule before setting the expected total.",
+            sources=[],
+            derived_from=[{"update_id": question.id, "revision": question.revision}],
+        )
 ```
 
-Keep the token private. An empty source list declares original work. For derived work, supply registered source IDs and `derived_from=[{"update_id": "ID", "revision": N}]` using the revision actually read.
+You should see the question once.
 
-Each operation owns its transaction. Do not wrap application calls in a repository transaction. The local operator controls the database; independent clients should use the [service](shared-service.md).
-
-## Errors and types
-
-Catch `AccessDenied` for permission failures, `Conflict` for stale revisions or changed retries, and `InvalidRequest` for invalid input. All inherit `HarnessError`.
-
-Retry an uncertain write with identical arguments and its original request ID. For a stale new submission, refresh and reconsider first. A conflict is not permission to replace the request ID blindly.
-
-The package includes `py.typed` for downstream type checking. Modules beginning with `_` are private implementation details. The public API remains experimental.
-
-For active collaboration, call `harness.connect` with a workspace, intent and unique request ID. The default task is `shared`. Use `harness.sync` with the session ID and the cursor of the last page you processed. See the [service guide](shared-service.md) for recovery and remote clients.
-
-List the installed commands and their options from the checkout.
-
-```sh
-uv run --locked simple --help
-uv run --locked simple connect --help
-uv run --locked simple sync --help
+```text
+Should the total include cancelled issues?
 ```
+
+The example runs both clients in one process under one user. For independent clients, [run the service](shared-service.md#work-on-one-project) and keep the database and tokens private.
+
+## Choose how to start
+
+| You need | Start with | Continue with |
+| --- | --- | --- |
+| Other sessions’ plans and recent changes | `connect` | `sync` with the session ID and the cursor of the last page you processed |
+| A session without history | `open_session` | `prepare_context` with a task, a goal and the facts you know |
+| A snapshot of the workspace | `join_workspace` | `read_workspace` for more pages and `get_updates` for later changes |
+
+The example starts with an empty task. In a busy workspace, process the updates from `connect` before passing its cursor to `sync`. Keep reading while `has_more` is true. See [recovery after a disconnect](shared-service.md#recover-a-connected-session).
+
+The empty `sources` lists mean there are no direct sources. Supply registered source IDs when you use them. The handover depends on the question, so `derived_from` cites the exact revision the tester read.
+
+The call to `end_session` saves the handover and closes the tester’s session. The task stays open.
+
+## Handle a failed write
+
+Save the arguments and request ID before sending a write. If you lose the reply, repeat that exact request. Changing the ID risks recording the same work twice.
+
+| Exception | What to do |
+| --- | --- |
+| `Conflict` | For an old revision, read the new one and reconsider the change. For a retry with changed arguments, recover the original request. |
+| `AccessDenied` | Stop sharing and check the client’s credentials, membership and source permissions. |
+| `InvalidRequest` | Check the fields and references you supplied. |
+
+All three inherit from `HarnessError`. Each operation manages its own transaction. Leave calls to the harness outside any transaction you open yourself.
+
+The package includes type information. Import record types from `simple_framework.domain`. The [storage interface](../src/simple_framework/ports.py) defines what a repository must provide.
